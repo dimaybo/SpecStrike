@@ -8,7 +8,8 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 | --- | --- |
 | `template/` | Maven project copied into every generated suite. Its core files are read-only for the agent; changes here change every future suite |
 | `agent/test-writer.md` | System prompt for the per-tag code-writing sessions |
-| `orchestrator/` | Python CLI `atg` (`init`, `sync`, `plan`, `generate`, `run`, `report`, `all`); `atg/spec.py` parser, `atg/repository.py` SQLite, `atg/sync.py`. Setup: `python -m venv .venv` then `.venv/Scripts/python -m pip install -e ".[dev]"`; tests: `.venv/Scripts/python -m pytest` |
+| `agent/failure-diagnoser.md` | System prompt for the read-only per-tag failure diagnosis sessions |
+| `orchestrator/` | Python CLI `atg` (`init`, `sync`, `plan`, `generate`, `run`, `report`, `all`); `atg/spec.py` parser, `atg/repository.py` SQLite, one module per command. Setup: `python -m venv .venv` then `.venv/Scripts/python -m pip install -e ".[dev]"`; tests: `.venv/Scripts/python -m pytest` |
 
 `template/` was extracted from the reference framework `D:\pet-store\pet-store-api`, which stays the style example and is never modified.
 
@@ -25,4 +26,5 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 3. `sync` — done (tests at two seams: `load_spec` and `sync(source, repo)`)
 4. `plan` — spec-derived scenarios done; agent additions, dependency map and role matrix next
 5. `generate` — done (fake agent/build tests; real adapters: `atg/agent.py`, `atg/build.py`)
-6. `run` → 7. `report`, then `init` with auth detection
+6. `run` — diagnosis only (fakes for Maven and agent; `agent/failure-diagnoser.md`); fixing test bugs and flaky tests next
+7. `report`, then `init` with auth detection

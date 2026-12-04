@@ -30,12 +30,17 @@ class Agent(Protocol):
     def start(self, system_prompt: str, project: Path) -> AgentSession: ...
 
 
+READ_ONLY_TOOLS = ("Read", "Glob", "Grep")
+AGENT_TOOLS = READ_ONLY_TOOLS + ("Write", "Edit", "Bash")
+
+
 @dataclass(frozen=True)
 class AgentSettings:
     model: str = "claude-sonnet-5-5"
     effort: str = "medium"
     max_turns: int = 60
     max_budget_usd: float = 3.0
+    tools: tuple[str, ...] = AGENT_TOOLS
 
 
 class ClaudeAgent:
@@ -69,7 +74,7 @@ class _ClaudeSession:
             max_turns=self.settings.max_turns,
             max_budget_usd=self.settings.max_budget_usd,
             cwd=str(self.project),
-            tools=list(AGENT_TOOLS),
+            tools=list(self.settings.tools),
             # Nothing is pre-approved: an allowed_tools entry would bypass check_tool_use.
             allowed_tools=[],
             can_use_tool=self._can_use_tool,
@@ -96,7 +101,7 @@ class _ClaudeSession:
     async def _can_use_tool(self, tool_name, tool_input, context):
         from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
 
-        allowed, reason = check_tool_use(self.project, tool_name, tool_input)
+        allowed, reason = check_tool_use(self.project, tool_name, tool_input, self.settings.tools)
         return PermissionResultAllow() if allowed else PermissionResultDeny(message=reason)
 
 
@@ -105,12 +110,10 @@ async def _as_stream(prompt: str):
     yield {"type": "user", "message": {"role": "user", "content": prompt}}
 
 
-AGENT_TOOLS = ("Read", "Glob", "Grep", "Write", "Edit", "Bash")
-
-
-def check_tool_use(project: Path, tool_name: str, tool_input: dict) -> tuple[bool, str]:
-    """The agent may read and write inside the project and run Maven; nothing else."""
-    if tool_name not in AGENT_TOOLS:
+def check_tool_use(project: Path, tool_name: str, tool_input: dict,
+                   tools: tuple[str, ...] = None) -> tuple[bool, str]:
+    """The agent may use `tools` (default: read and write inside the project and run Maven); nothing else."""
+    if tool_name not in (tools or AGENT_TOOLS):
         return False, f"{tool_name} is not available in test-writer sessions."
     if tool_name == "Bash":
         command = str(tool_input.get("command", "")).strip()
@@ -125,3 +128,16 @@ def check_tool_use(project: Path, tool_name: str, tool_input: dict) -> tuple[boo
         if project != target and project not in target.parents:
             return False, f"Only files inside {project} may be accessed."
     return True, ""
+
+
+class ClaudeDiagnoser:
+    """Read-only diagnosis sessions: the agent reads the project and answers; it changes nothing."""
+
+    def __init__(self, system_prompt: str, settings: AgentSettings | None = None) -> None:
+        self.system_prompt = system_prompt
+        self.settings = settings or AgentSettings(effort="low", max_turns=30, max_budget_usd=1.0,
+                                                  tools=READ_ONLY_TOOLS)
+
+    def diagnose(self, project: Path, tag: str, prompt: str) -> tuple[str, float]:
+        result = _ClaudeSession(self.settings, self.system_prompt, Path(project).resolve()).run(prompt)
+        return result.text, result.cost_usd

@@ -50,6 +50,32 @@ CREATE TABLE IF NOT EXISTS scenarios (
     implemented_by  TEXT,
     UNIQUE (endpoint_key, type, target)
 );
+CREATE TABLE IF NOT EXISTS runs (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at TEXT NOT NULL,
+    project    TEXT NOT NULL,
+    git_commit TEXT
+);
+CREATE TABLE IF NOT EXISTS results (
+    run_id      INTEGER NOT NULL REFERENCES runs(id),
+    attempt     INTEGER NOT NULL,
+    test_class  TEXT NOT NULL,
+    method      TEXT NOT NULL,
+    invocation  INTEGER NOT NULL,
+    scenario_id TEXT,
+    status      TEXT NOT NULL,
+    params      TEXT NOT NULL,
+    exception   TEXT NOT NULL,
+    message     TEXT NOT NULL,
+    PRIMARY KEY (run_id, attempt, test_class, method, invocation)
+);
+CREATE TABLE IF NOT EXISTS diagnoses (
+    run_id      INTEGER NOT NULL REFERENCES runs(id),
+    scenario_id TEXT NOT NULL,
+    class       TEXT NOT NULL,
+    reason      TEXT NOT NULL,
+    PRIMARY KEY (run_id, scenario_id)
+);
 """
 
 
@@ -68,6 +94,30 @@ class ScenarioRecord:
     """`planned`, `implemented` or `retired`."""
     implemented_by: str | None = None
     """`TestClass#method` that implements the scenario."""
+
+
+@dataclass(frozen=True)
+class ResultRecord:
+    run_id: int
+    attempt: int
+    """1 = the full run, 2-4 = diagnostic reruns."""
+    test_class: str
+    method: str
+    invocation: int
+    scenario_id: str | None
+    status: str
+    params: list[str]
+    exception: str
+    message: str
+
+
+@dataclass(frozen=True)
+class DiagnosisRecord:
+    run_id: int
+    scenario_id: str
+    class_: str
+    """test-bug, api-bug, spec-mismatch, environment, flaky, blocked or undiagnosed."""
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -177,6 +227,43 @@ class SqliteRepository:
         with self._db:
             self._db.execute("UPDATE scenarios SET status = 'implemented', implemented_by = ? WHERE id = ?",
                              (test_ref, scenario_id))
+
+
+    # --- runs ------------------------------------------------------------
+
+    def start_run(self, project: str, git_commit: str | None) -> int:
+        with self._db:
+            cursor = self._db.execute("INSERT INTO runs (started_at, project, git_commit) VALUES (?, ?, ?)",
+                                      (datetime.now(timezone.utc).isoformat(), project, git_commit))
+        return cursor.lastrowid
+
+    def add_results(self, run_id: int, attempt: int, tests: list) -> None:
+        """Store `atg.results.TestRun`s of one attempt."""
+        with self._db:
+            self._db.executemany(
+                "INSERT INTO results VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [(run_id, attempt, t.test_class, t.method, t.invocation, t.scenario_id, t.status,
+                  json.dumps(t.params), t.exception, t.message) for t in tests],
+            )
+
+    def results(self, run_id: int) -> list[ResultRecord]:
+        rows = self._db.execute(
+            "SELECT * FROM results WHERE run_id = ? ORDER BY test_class, method, invocation, attempt", (run_id,)
+        ).fetchall()
+        return [ResultRecord(run_id=r["run_id"], attempt=r["attempt"], test_class=r["test_class"],
+                             method=r["method"], invocation=r["invocation"], scenario_id=r["scenario_id"],
+                             status=r["status"], params=json.loads(r["params"]), exception=r["exception"],
+                             message=r["message"]) for r in rows]
+
+    def add_diagnosis(self, run_id: int, scenario_id: str, class_: str, reason: str) -> None:
+        with self._db:
+            self._db.execute("INSERT OR REPLACE INTO diagnoses VALUES (?, ?, ?, ?)",
+                             (run_id, scenario_id, class_, reason))
+
+    def diagnoses(self, run_id: int) -> list[DiagnosisRecord]:
+        rows = self._db.execute("SELECT * FROM diagnoses WHERE run_id = ?", (run_id,)).fetchall()
+        records = [DiagnosisRecord(r["run_id"], r["scenario_id"], r["class"], r["reason"]) for r in rows]
+        return sorted(records, key=lambda d: int(d.scenario_id.removeprefix("SCN-")))
 
 
 def _scenario(row: sqlite3.Row) -> ScenarioRecord:

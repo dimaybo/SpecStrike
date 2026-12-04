@@ -38,3 +38,11 @@ def test_permission_callback_is_not_shadowed_by_allowed_tools():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         session._options(resume=None)
+
+
+def test_read_only_sessions_cannot_write_or_run_commands():
+    from atg.agent import READ_ONLY_TOOLS
+
+    assert check_tool_use(PROJECT, "Read", {"file_path": str(PROJECT / "pom.xml")}, READ_ONLY_TOOLS)[0]
+    assert not check_tool_use(PROJECT, "Write", {"file_path": str(PROJECT / "a.txt")}, READ_ONLY_TOOLS)[0]
+    assert not check_tool_use(PROJECT, "Bash", {"command": "mvn test"}, READ_ONLY_TOOLS)[0]

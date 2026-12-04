@@ -5,10 +5,11 @@ import argparse
 import sys
 from pathlib import Path
 
-from atg.agent import AgentSettings, ClaudeAgent
-from atg.build import MavenBuild
+from atg.agent import READ_ONLY_TOOLS, AgentSettings, ClaudeAgent, ClaudeDiagnoser
+from atg.build import MavenBuild, MavenRunner, TestRunError
 from atg.generate import GenerateReport, generate
 from atg.plan import PlanReport, plan
+from atg.run import RunReport, run
 from atg.repository import SqliteRepository
 from atg.spec import SpecError
 from atg.sync import SyncReport, sync
@@ -34,6 +35,12 @@ def main(argv: list[str] | None = None) -> int:
     generate_parser.add_argument("--max-turns", type=int, default=AgentSettings.max_turns)
     generate_parser.add_argument("--max-budget-usd", type=float, default=AgentSettings.max_budget_usd,
                                  help="Spending limit per tag session")
+    run_parser = commands.add_parser("run", help="Run the suite, rerun failures and classify every failure")
+    run_parser.add_argument("--project", required=True, help="Generated Maven project")
+    run_parser.add_argument("--instructions", default=str(REPO_ROOT / "agent" / "failure-diagnoser.md"))
+    run_parser.add_argument("--model", default=AgentSettings.model)
+    run_parser.add_argument("--effort", default="low")
+    run_parser.add_argument("--max-budget-usd", type=float, default=1.0, help="Spending limit per diagnosis session")
     args = parser.parse_args(argv)
 
     repo = SqliteRepository(args.db)
@@ -51,6 +58,17 @@ def main(argv: list[str] | None = None) -> int:
             print_generate_report(report)
             if any(t.status != "ok" for t in report.tags):
                 return 1
+        elif args.command == "run":
+            settings = AgentSettings(model=args.model, effort=args.effort, max_turns=30,
+                                     max_budget_usd=args.max_budget_usd, tools=READ_ONLY_TOOLS)
+            diagnoser = ClaudeDiagnoser(Path(args.instructions).read_text(encoding="utf-8"), settings)
+            report = run(repo, Path(args.project), MavenRunner(), diagnoser)
+            print_run_report(report)
+            if not report.ok:
+                return 1
+    except TestRunError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     except SpecError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
@@ -102,6 +120,23 @@ def print_generate_report(report: GenerateReport) -> None:
         for doubt in tag.spec_doubts:
             print(f"  spec doubt: {doubt}")
     print(f"total ${sum(t.cost_usd for t in report.tags):.2f}")
+
+
+def print_run_report(report: RunReport) -> None:
+    print(f"run {report.run_id}: {report.passed}/{report.total} test runs passed on the first attempt")
+    by_class: dict[str, list[tuple[str, str]]] = {}
+    for scenario_id, (class_, reason) in report.diagnoses.items():
+        by_class.setdefault(class_, []).append((scenario_id, reason))
+    for class_ in ("test-bug", "flaky", "api-bug", "spec-mismatch", "environment", "blocked", "undiagnosed"):
+        entries = sorted(by_class.get(class_, []), key=lambda e: int(e[0].removeprefix("SCN-")))
+        if entries:
+            print(f"{class_} ({len(entries)}):")
+            for scenario_id, reason in entries:
+                print(f"  {scenario_id:<8} {reason}")
+    for test in report.untracked_failures:
+        print(f"failing test without a scenario ID: {test}")
+    if report.cost_usd:
+        print(f"diagnosis cost ${report.cost_usd:.2f}")
 
 
 if __name__ == "__main__":
