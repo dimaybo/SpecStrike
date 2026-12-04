@@ -1,0 +1,56 @@
+openapi: 3.0.3
+info:
+  title: CRM
+  version: "1.0"
+paths:
+  /invoices:
+    post:
+      tags: [billing]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customerId, amount]
+              properties:
+                customerId:
+                  type: integer
+                amount:
+                  type: number
+                  minimum: 0
+      responses:
+        "201":
+          description: Created
+        "400":
+          description: Invalid invoice
+  /customers:
+    post:
+      tags: [customers]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+      responses:
+        "201":
+          description: Created
+  /customers/{customerId}:
+    get:
+      tags: [customers]
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Found
+        "404":
+          description: Not found

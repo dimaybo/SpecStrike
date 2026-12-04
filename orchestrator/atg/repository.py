@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS scenarios (
     intent          TEXT NOT NULL,
     origin          TEXT NOT NULL,
     status          TEXT NOT NULL,
+    implemented_by  TEXT,
     UNIQUE (endpoint_key, type, target)
 );
 """
@@ -65,6 +66,8 @@ class ScenarioRecord:
     """`derived` from the spec by rules, or `agent` when proposed during planning."""
     status: str
     """`planned`, `implemented` or `retired`."""
+    implemented_by: str | None = None
+    """`TestClass#method` that implements the scenario."""
 
 
 @dataclass(frozen=True)
@@ -157,7 +160,7 @@ class SqliteRepository:
             ).fetchone()
             scenario_id = f"SCN-{highest + 1}"
             self._db.execute(
-                "INSERT INTO scenarios VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'planned')",
+                "INSERT INTO scenarios VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'planned', NULL)",
                 (scenario_id, endpoint_key, type_, target, expected_status, int(assumed), intent, origin),
             )
         return scenario_id
@@ -168,6 +171,12 @@ class SqliteRepository:
                 "UPDATE scenarios SET expected_status = ?, assumed = ?, intent = ?, status = ? WHERE id = ?",
                 (expected_status, int(assumed), intent, status, scenario_id),
             )
+
+
+    def mark_scenario_implemented(self, scenario_id: str, test_ref: str) -> None:
+        with self._db:
+            self._db.execute("UPDATE scenarios SET status = 'implemented', implemented_by = ? WHERE id = ?",
+                             (test_ref, scenario_id))
 
 
 def _scenario(row: sqlite3.Row) -> ScenarioRecord:
@@ -181,6 +190,7 @@ def _scenario(row: sqlite3.Row) -> ScenarioRecord:
         intent=row["intent"],
         origin=row["origin"],
         status=row["status"],
+        implemented_by=row["implemented_by"],
     )
 
 

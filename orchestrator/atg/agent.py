@@ -1,0 +1,115 @@
+"""The agent adapter: one test-writer session per tag.
+
+`generate` depends only on the `Agent` / `AgentSession` protocols; `ClaudeAgent` is the real
+adapter over the Claude Agent SDK, and tests substitute a fake.
+"""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+
+@dataclass(frozen=True)
+class AgentResult:
+    text: str
+    """The session's final message, which ends with the report."""
+    cost_usd: float
+
+
+class AgentSession(Protocol):
+    def run(self, prompt: str) -> AgentResult: ...
+
+    def follow_up(self, prompt: str) -> AgentResult:
+        """Continue the same conversation, e.g. with compiler errors to fix."""
+        ...
+
+
+class Agent(Protocol):
+    def start(self, system_prompt: str, project: Path) -> AgentSession: ...
+
+
+@dataclass(frozen=True)
+class AgentSettings:
+    model: str = "claude-sonnet-5-5"
+    effort: str = "medium"
+    max_turns: int = 60
+    max_budget_usd: float = 3.0
+
+
+class ClaudeAgent:
+    """Runs sessions through the Claude Agent SDK, confined to the project folder."""
+
+    def __init__(self, settings: AgentSettings | None = None) -> None:
+        self.settings = settings or AgentSettings()
+
+    def start(self, system_prompt: str, project: Path) -> AgentSession:
+        return _ClaudeSession(self.settings, system_prompt, Path(project).resolve())
+
+
+class _ClaudeSession:
+    def __init__(self, settings: AgentSettings, system_prompt: str, project: Path) -> None:
+        self.settings, self.system_prompt, self.project = settings, system_prompt, project
+        self.session_id: str | None = None
+
+    def run(self, prompt: str) -> AgentResult:
+        return asyncio.run(self._query(prompt))
+
+    def follow_up(self, prompt: str) -> AgentResult:
+        return asyncio.run(self._query(prompt, resume=self.session_id))
+
+    async def _query(self, prompt: str, resume: str | None = None) -> AgentResult:
+        from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
+
+        options = ClaudeAgentOptions(
+            system_prompt=self.system_prompt,
+            model=self.settings.model,
+            effort=self.settings.effort,
+            max_turns=self.settings.max_turns,
+            max_budget_usd=self.settings.max_budget_usd,
+            cwd=str(self.project),
+            allowed_tools=["Read", "Write", "Edit", "Glob", "Grep", "Bash"],
+            can_use_tool=self._can_use_tool,
+            setting_sources=[],
+            resume=resume,
+        )
+        last_text, cost = "", 0.0
+        async for message in query(prompt=_as_stream(prompt), options=options):
+            if isinstance(message, AssistantMessage):
+                texts = [block.text for block in message.content if isinstance(block, TextBlock)]
+                if texts:
+                    last_text = "\n".join(texts)
+            elif isinstance(message, ResultMessage):
+                self.session_id = message.session_id
+                cost = message.total_cost_usd or 0.0
+                if getattr(message, "result", None):
+                    last_text = message.result
+        return AgentResult(text=last_text, cost_usd=cost)
+
+    async def _can_use_tool(self, tool_name, tool_input, context):
+        from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
+
+        allowed, reason = check_tool_use(self.project, tool_name, tool_input)
+        return PermissionResultAllow() if allowed else PermissionResultDeny(message=reason)
+
+
+async def _as_stream(prompt: str):
+    """`can_use_tool` needs streaming input mode."""
+    yield {"type": "user", "message": {"role": "user", "content": prompt}}
+
+
+def check_tool_use(project: Path, tool_name: str, tool_input: dict) -> tuple[bool, str]:
+    """The agent may read and write inside the project and run Maven; nothing else."""
+    if tool_name == "Bash":
+        command = str(tool_input.get("command", "")).strip()
+        command = command.removeprefix(f'cd "{project}" && ').removeprefix(f"cd {project} && ")
+        if command.startswith("mvn ") and not any(sep in command for sep in ("&&", "||", ";", "|", "`", "$(")):
+            return True, ""
+        return False, "Only single `mvn ...` commands run in the project root are allowed."
+    path = tool_input.get("file_path") or tool_input.get("path")
+    if path is not None:
+        target = (project / path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
+        if project != target and project not in target.parents:
+            return False, f"Only files inside {project} may be accessed."
+    return True, ""
