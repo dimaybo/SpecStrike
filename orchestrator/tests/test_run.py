@@ -194,3 +194,15 @@ def test_skipped_tests_after_a_failed_setup_are_blocked_and_the_setup_is_diagnos
         class_, reason = report.diagnoses[scn]
         assert class_ == "blocked"
         assert "createCustomer" in reason and "answers 500" in reason
+
+
+def test_assumed_status_answered_with_a_success_goes_to_the_agent(repo, tmp_path, ids):
+    # Assumed 400 for a wrong type, but the API accepts the request: not a documentation gap.
+    scn = ids["customer_type"]
+    failing = RunResults(tests=[fail(CUSTOMERS, "wrongType", 0, scn, "Expected: 400, actual: 200")])
+    diagnoser = FakeDiagnoser(f"{scn}: api-bug - a non-integer customerId is accepted")
+
+    report = run_with(repo, tmp_path, FakeRunner(failing, failing, failing, failing), diagnoser)
+
+    assert len(diagnoser.inputs) == 1
+    assert report.diagnoses[scn][0] == "api-bug"

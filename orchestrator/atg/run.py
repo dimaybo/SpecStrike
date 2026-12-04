@@ -151,7 +151,7 @@ def _classify_history(attempts: list[TestRun], scenario: ScenarioRecord | None) 
     failures = [a for a in attempts if a.status == "FAIL"]
     if all(_is_environment(a) for a in failures):
         return "environment"
-    if scenario is not None and scenario.assumed and all(_status_mismatch(a) for a in failures):
+    if scenario is not None and scenario.assumed and all(_same_status_family(a) for a in failures):
         return "spec-mismatch"
     return None
 
@@ -176,6 +176,12 @@ def _is_environment(test: TestRun) -> bool:
         return True
     mismatch = _status_mismatch(test)
     return mismatch is not None and mismatch[1] in ENVIRONMENT_STATUSES
+
+
+def _same_status_family(test: TestRun) -> bool:
+    """A status mismatch within one family (400 vs 404): the assumption was wrong, not the API."""
+    mismatch = _status_mismatch(test)
+    return mismatch is not None and mismatch[0] // 100 == mismatch[1] // 100
 
 
 def _status_mismatch(test: TestRun) -> tuple[int, int] | None:
