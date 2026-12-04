@@ -12,7 +12,7 @@ from pathlib import Path
 
 from atg.agent import Agent
 from atg.build import Build
-from atg.report import ReportError, parse_report
+from atg.agent_report import ReportError, parse_report
 from atg.repository import EndpointRecord, ScenarioRecord, SqliteRepository
 
 _ID_FIELD = re.compile(r"^([A-Za-z][A-Za-z0-9]*?)Id$")
@@ -121,6 +121,8 @@ def _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt
     for endpoint in tag_endpoints:
         if any(s.id in implemented for s in scenarios[endpoint.key]):
             repo.mark_generated(endpoint.key)
+
+    repo.replace_notes(tag, agent_report.core_requests, agent_report.spec_doubts)
 
     _git(project, "add", "-A")
     message = f"Generate {tag} tests\n\n" + "\n".join(

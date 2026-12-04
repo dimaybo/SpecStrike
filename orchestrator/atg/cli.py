@@ -9,6 +9,7 @@ from atg.agent import READ_ONLY_TOOLS, AgentSettings, ClaudeAgent, ClaudeDiagnos
 from atg.build import MavenBuild, MavenRunner, TestRunError
 from atg.generate import GenerateReport, generate
 from atg.plan import PlanReport, plan
+from atg.report import Report, build_report, render_markdown
 from atg.run import RunReport, run
 from atg.repository import SqliteRepository
 from atg.spec import SpecError
@@ -41,6 +42,9 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument("--model", default=AgentSettings.model)
     run_parser.add_argument("--effort", default="low")
     run_parser.add_argument("--max-budget-usd", type=float, default=1.0, help="Spending limit per diagnosis session")
+    report_parser = commands.add_parser("report", help="Write coverage, last run, spec drift and agent notes as Markdown")
+    report_parser.add_argument("--out", default="atg-report.md", help="Markdown file (default: atg-report.md)")
+    report_parser.add_argument("--run", type=int, dest="run_id", help="Run to report (default: the latest)")
     args = parser.parse_args(argv)
 
     repo = SqliteRepository(args.db)
@@ -66,6 +70,10 @@ def main(argv: list[str] | None = None) -> int:
             print_run_report(report)
             if not report.ok:
                 return 1
+        elif args.command == "report":
+            report = build_report(repo, args.run_id)
+            Path(args.out).write_text(render_markdown(report), encoding="utf-8")
+            print_report_summary(report, args.out)
     except TestRunError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
@@ -137,6 +145,17 @@ def print_run_report(report: RunReport) -> None:
         print(f"failing test without a scenario ID: {test}")
     if report.cost_usd:
         print(f"diagnosis cost ${report.cost_usd:.2f}")
+
+
+def print_report_summary(report: Report, out: str) -> None:
+    t = report.total
+    print(f"endpoints automated {t.automated}/{t.endpoints}, scenarios implemented {t.implemented}/{t.scenarios}")
+    if report.run is not None:
+        failing = sum(len(entries) for entries in report.run.failures.values())
+        print(f"run {report.run.id}: {report.run.passed}/{report.run.total} passed, {failing} failing scenarios")
+    if report.drift:
+        print("drift: " + ", ".join(f"{len(keys)} {status}" for status, keys in report.drift.items()))
+    print(f"written to {out}")
 
 
 if __name__ == "__main__":

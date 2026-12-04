@@ -35,7 +35,8 @@ class FakeSession:
         lines = ["FILES:", str(test_file), "SCENARIOS:"]
         lines += [f"{i} -> {tag.title()}Test#case{i[4:]}" for i in ids if i not in skipped]
         lines += ["SKIPPED:"] + ([f"{i}: core (no multipart)" for i in skipped] or ["none"])
-        lines += ["CORE REQUESTS: none", "SPEC DOUBTS: none"]
+        lines += ["CORE REQUESTS:"] + [f"- {n}" for n in self.agent.core_requests.get(tag, ["none"])]
+        lines += ["SPEC DOUBTS:"] + [f"- {n}" for n in self.agent.spec_doubts.get(tag, ["none"])]
         return AgentResult(text="\n".join(lines), cost_usd=0.25)
 
     def follow_up(self, prompt):
@@ -44,8 +45,9 @@ class FakeSession:
 
 
 class FakeAgent:
-    def __init__(self, touch_core_for=(), skip=()):
+    def __init__(self, touch_core_for=(), skip=(), core_requests=None, spec_doubts=None):
         self.touch_core_for, self.skip, self.sessions = set(touch_core_for), set(skip), []
+        self.core_requests, self.spec_doubts = core_requests or {}, spec_doubts or {}
 
     def start(self, system_prompt, project):
         session = FakeSession(self, Path(project))
@@ -218,3 +220,23 @@ def test_only_tags_limits_the_run_and_leaves_other_tags_planned(repo, tmp_path, 
 
     assert [tag_of(s) for s in agent.sessions] == ["billing"]
     assert all(s.status == "planned" for s in repo.scenarios("POST /customers"))
+
+
+def test_agent_notes_are_stored_and_replaced_by_the_tags_next_session(repo, tmp_path, template):
+    run_generate(repo, tmp_path, template, FakeAgent(
+        core_requests={"billing": ["RestUtils cannot send custom headers"]},
+        spec_doubts={"billing": ["POST /invoices documents no 409"], "customers": ["GET /customers/{} has no 400"]}))
+
+    assert [(n.tag, n.kind, n.text) for n in repo.notes()] == [
+        ("billing", "core-request", "RestUtils cannot send custom headers"),
+        ("billing", "spec-doubt", "POST /invoices documents no 409"),
+        ("customers", "spec-doubt", "GET /customers/{} has no 400"),
+    ]
+
+    changed = tmp_path / "crm-changed.yaml"
+    changed.write_text(CRM.read_text(encoding="utf-8").replace("minimum: 0", "minimum: 1"), encoding="utf-8")
+    sync(changed, repo)
+    plan(repo)
+    run_generate(repo, tmp_path, template, FakeAgent())
+
+    assert [(n.tag, n.kind) for n in repo.notes()] == [("customers", "spec-doubt")]

@@ -69,6 +69,12 @@ CREATE TABLE IF NOT EXISTS results (
     message     TEXT NOT NULL,
     PRIMARY KEY (run_id, attempt, test_class, method, invocation)
 );
+CREATE TABLE IF NOT EXISTS notes (
+    tag        TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS diagnoses (
     run_id      INTEGER NOT NULL REFERENCES runs(id),
     scenario_id TEXT NOT NULL,
@@ -118,6 +124,23 @@ class DiagnosisRecord:
     class_: str
     """test-bug, api-bug, spec-mismatch, environment, flaky, blocked or undiagnosed."""
     reason: str
+
+
+@dataclass(frozen=True)
+class NoteRecord:
+    tag: str
+    kind: str
+    """`core-request` or `spec-doubt`."""
+    text: str
+    created_at: str
+
+
+@dataclass(frozen=True)
+class RunRecord:
+    id: int
+    started_at: str
+    project: str
+    git_commit: str | None
 
 
 @dataclass(frozen=True)
@@ -259,6 +282,25 @@ class SqliteRepository:
         with self._db:
             self._db.execute("INSERT OR REPLACE INTO diagnoses VALUES (?, ?, ?, ?)",
                              (run_id, scenario_id, class_, reason))
+
+    def runs(self) -> list[RunRecord]:
+        rows = self._db.execute("SELECT * FROM runs ORDER BY id").fetchall()
+        return [RunRecord(r["id"], r["started_at"], r["project"], r["git_commit"]) for r in rows]
+
+    # --- agent notes -----------------------------------------------------
+
+    def replace_notes(self, tag: str, core_requests: list[str], spec_doubts: list[str]) -> None:
+        """The tag's latest session decides its open notes."""
+        now = datetime.now(timezone.utc).isoformat()
+        with self._db:
+            self._db.execute("DELETE FROM notes WHERE tag = ?", (tag,))
+            self._db.executemany("INSERT INTO notes VALUES (?, ?, ?, ?)",
+                                 [(tag, "core-request", text, now) for text in core_requests]
+                                 + [(tag, "spec-doubt", text, now) for text in spec_doubts])
+
+    def notes(self) -> list[NoteRecord]:
+        rows = self._db.execute("SELECT * FROM notes ORDER BY tag, kind, rowid").fetchall()
+        return [NoteRecord(r["tag"], r["kind"], r["text"], r["created_at"]) for r in rows]
 
     def diagnoses(self, run_id: int) -> list[DiagnosisRecord]:
         rows = self._db.execute("SELECT * FROM diagnoses WHERE run_id = ?", (run_id,)).fetchall()
