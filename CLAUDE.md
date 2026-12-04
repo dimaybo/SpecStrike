@@ -8,7 +8,7 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 | --- | --- |
 | `template/` | Maven project copied into every generated suite. Its core files are read-only for the agent; changes here change every future suite |
 | `agent/test-writer.md` | System prompt for the per-tag code-writing sessions |
-| `orchestrator/` | Python CLI (`init`, `sync`, `plan`, `generate`, `run`, `report`, `all`) — not started |
+| `orchestrator/` | Python CLI `atg` (`init`, `sync`, `plan`, `generate`, `run`, `report`, `all`); `atg/spec.py` parser, `atg/repository.py` SQLite, `atg/sync.py`. Setup: `python -m venv .venv` then `.venv/Scripts/python -m pip install -e ".[dev]"`; tests: `.venv/Scripts/python -m pytest` |
 
 `template/` was extracted from the reference framework `D:\pet-store\pet-store-api`, which stays the style example and is never modified.
 
@@ -22,4 +22,5 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 
 1. Template + test-writer instructions — done
 2. Spike: generate Petstore's `pet` tag by hand with `agent/test-writer.md`, judge the output, tune the instructions — done (`spikes/`, gitignored; run 2 = 0 test bugs, all failures are Petstore diverging from its spec)
-3. `sync` → 4. `plan` → 5. `generate` → 6. `run` → 7. `report`, then `init` with auth detection
+3. `sync` — done (tests at two seams: `load_spec` and `sync(source, repo)`)
+4. `plan` → 5. `generate` → 6. `run` → 7. `report`, then `init` with auth detection
