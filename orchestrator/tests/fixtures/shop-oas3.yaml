@@ -44,6 +44,8 @@ paths:
   /categories:
     get:
       tags: [catalog]
+      security:
+        - bearerAuth: []
       responses:
         "200":
           description: Category tree
@@ -54,6 +56,10 @@ paths:
                 items:
                   $ref: "#/components/schemas/Category"
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
   schemas:
     Order:
       type: object

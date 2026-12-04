@@ -37,7 +37,34 @@ CREATE TABLE IF NOT EXISTS endpoints (
     generated_hash TEXT,
     rename_of      TEXT
 );
+CREATE TABLE IF NOT EXISTS scenarios (
+    id              TEXT PRIMARY KEY,
+    endpoint_key    TEXT NOT NULL,
+    type            TEXT NOT NULL,
+    target          TEXT NOT NULL,
+    expected_status INTEGER NOT NULL,
+    assumed         INTEGER NOT NULL,
+    intent          TEXT NOT NULL,
+    origin          TEXT NOT NULL,
+    status          TEXT NOT NULL,
+    UNIQUE (endpoint_key, type, target)
+);
 """
+
+
+@dataclass(frozen=True)
+class ScenarioRecord:
+    id: str
+    endpoint_key: str
+    type: str
+    target: str
+    expected_status: int
+    assumed: bool
+    intent: str
+    origin: str
+    """`derived` from the spec by rules, or `agent` when proposed during planning."""
+    status: str
+    """`planned`, `implemented` or `retired`."""
 
 
 @dataclass(frozen=True)
@@ -109,6 +136,52 @@ class SqliteRepository:
                 "UPDATE endpoints SET status = 'generated', generated_hash = hash, rename_of = NULL WHERE key = ?",
                 (key,),
             )
+
+
+    # --- scenarios -------------------------------------------------------
+
+    def scenarios(self, endpoint_key: str | None = None) -> list[ScenarioRecord]:
+        query, args = "SELECT * FROM scenarios", ()
+        if endpoint_key is not None:
+            query, args = query + " WHERE endpoint_key = ?", (endpoint_key,)
+        rows = self._db.execute(query, args).fetchall()
+        records = [_scenario(row) for row in rows]
+        return sorted(records, key=lambda s: int(s.id.removeprefix("SCN-")))
+
+    def add_scenario(self, endpoint_key: str, type_: str, target: str, expected_status: int,
+                     assumed: bool, intent: str, origin: str) -> str:
+        """Store a new planned scenario and return its ID (`SCN-<n>`, never reused)."""
+        with self._db:
+            (highest,) = self._db.execute(
+                "SELECT COALESCE(MAX(CAST(SUBSTR(id, 5) AS INTEGER)), 0) FROM scenarios"
+            ).fetchone()
+            scenario_id = f"SCN-{highest + 1}"
+            self._db.execute(
+                "INSERT INTO scenarios VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'planned')",
+                (scenario_id, endpoint_key, type_, target, expected_status, int(assumed), intent, origin),
+            )
+        return scenario_id
+
+    def update_scenario(self, scenario_id: str, expected_status: int, assumed: bool, intent: str, status: str) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE scenarios SET expected_status = ?, assumed = ?, intent = ?, status = ? WHERE id = ?",
+                (expected_status, int(assumed), intent, status, scenario_id),
+            )
+
+
+def _scenario(row: sqlite3.Row) -> ScenarioRecord:
+    return ScenarioRecord(
+        id=row["id"],
+        endpoint_key=row["endpoint_key"],
+        type=row["type"],
+        target=row["target"],
+        expected_status=row["expected_status"],
+        assumed=bool(row["assumed"]),
+        intent=row["intent"],
+        origin=row["origin"],
+        status=row["status"],
+    )
 
 
 def _record(row: sqlite3.Row) -> EndpointRecord:

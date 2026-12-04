@@ -213,9 +213,18 @@ def _parameter(param: dict, schema: dict) -> dict:
     }
 
 
-def _security(document: dict, operation: dict) -> list[str]:
+def _security(document: dict, operation: dict) -> list[dict[str, str]]:
+    """Schemes the operation accepts, as {"name", "type"}; type is apiKey, basic, bearer, oauth2 or openIdConnect."""
     requirements = operation.get("security", document.get("security", []))
-    return sorted({name for requirement in requirements for name in requirement})
+    schemes = document.get("securityDefinitions") or (document.get("components") or {}).get("securitySchemes") or {}
+    names = sorted({name for requirement in requirements for name in requirement})
+    return [{"name": name, "type": _scheme_type(schemes.get(name) or {})} for name in names]
+
+
+def _scheme_type(scheme: dict) -> str:
+    if scheme.get("type") == "http":
+        return str(scheme.get("scheme", "http")).lower()
+    return scheme.get("type", "unknown")
 
 
 class _Resolver:

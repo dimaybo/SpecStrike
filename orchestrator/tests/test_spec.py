@@ -174,3 +174,13 @@ def test_single_catch_all_tag_groups_endpoints_by_first_path_segment():
                 operation["tags"] = ["api"]
 
     assert set(tags_by_key(document).values()) == {"orders", "categories"}
+
+
+def test_security_requirements_carry_normalized_scheme_types():
+    petstore = {e.key: e for e in load_spec(FIXTURES / "petstore-v2.json").endpoints}
+    shop = {e.key: e for e in load_spec(FIXTURES / "shop-oas3.yaml").endpoints}
+
+    assert petstore["GET /pet/{}"].definition["security"] == [{"name": "api_key", "type": "apiKey"}]
+    assert petstore["POST /pet"].definition["security"] == [{"name": "petstore_auth", "type": "oauth2"}]
+    assert shop["GET /categories"].definition["security"] == [{"name": "bearerAuth", "type": "bearer"}]
+    assert shop["POST /orders"].definition["security"] == []
