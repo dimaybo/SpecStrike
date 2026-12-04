@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
+<suite name="Generated API test suite" verbose="1" parallel="classes" thread-count="3">
+
+    <parameter name="ENV" value="QA"/>
+
+    <test name="API tests">
+        <groups>
+            <run>
+                <exclude name="removed-from-spec"/>
+            </run>
+        </groups>
+        <packages>
+            <package name="api.tests.*"/>
+        </packages>
+    </test>
+
+</suite>

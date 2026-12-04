@@ -1,0 +1,8 @@
+target/
+__pycache__/
+*.pyc
+.venv/
+*.sqlite
+*.db
+.idea/
+spikes/
