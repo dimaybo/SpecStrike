@@ -59,23 +59,29 @@ class _ClaudeSession:
     def follow_up(self, prompt: str) -> AgentResult:
         return asyncio.run(self._query(prompt, resume=self.session_id))
 
-    async def _query(self, prompt: str, resume: str | None = None) -> AgentResult:
-        from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
+    def _options(self, resume: str | None):
+        from claude_agent_sdk import ClaudeAgentOptions
 
-        options = ClaudeAgentOptions(
+        return ClaudeAgentOptions(
             system_prompt=self.system_prompt,
             model=self.settings.model,
             effort=self.settings.effort,
             max_turns=self.settings.max_turns,
             max_budget_usd=self.settings.max_budget_usd,
             cwd=str(self.project),
-            allowed_tools=["Read", "Write", "Edit", "Glob", "Grep", "Bash"],
+            tools=list(AGENT_TOOLS),
+            # Nothing is pre-approved: an allowed_tools entry would bypass check_tool_use.
+            allowed_tools=[],
             can_use_tool=self._can_use_tool,
             setting_sources=[],
             resume=resume,
         )
+
+    async def _query(self, prompt: str, resume: str | None = None) -> AgentResult:
+        from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, query
+
         last_text, cost = "", 0.0
-        async for message in query(prompt=_as_stream(prompt), options=options):
+        async for message in query(prompt=_as_stream(prompt), options=self._options(resume)):
             if isinstance(message, AssistantMessage):
                 texts = [block.text for block in message.content if isinstance(block, TextBlock)]
                 if texts:
@@ -99,14 +105,20 @@ async def _as_stream(prompt: str):
     yield {"type": "user", "message": {"role": "user", "content": prompt}}
 
 
+AGENT_TOOLS = ("Read", "Glob", "Grep", "Write", "Edit", "Bash")
+
+
 def check_tool_use(project: Path, tool_name: str, tool_input: dict) -> tuple[bool, str]:
     """The agent may read and write inside the project and run Maven; nothing else."""
+    if tool_name not in AGENT_TOOLS:
+        return False, f"{tool_name} is not available in test-writer sessions."
     if tool_name == "Bash":
         command = str(tool_input.get("command", "")).strip()
         command = command.removeprefix(f'cd "{project}" && ').removeprefix(f"cd {project} && ")
         if command.startswith("mvn ") and not any(sep in command for sep in ("&&", "||", ";", "|", "`", "$(")):
             return True, ""
-        return False, "Only single `mvn ...` commands run in the project root are allowed."
+        return False, ("Bash runs only single `mvn ...` commands in the project root. "
+                       "Use Read, Glob and Grep to inspect files and Write or Edit to change them.")
     path = tool_input.get("file_path") or tool_input.get("path")
     if path is not None:
         target = (project / path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
