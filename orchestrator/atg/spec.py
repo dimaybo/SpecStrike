@@ -58,6 +58,11 @@ class ParsedSpec:
 
 def load_spec(source: str | Path) -> ParsedSpec:
     """Load from a local file or an http(s) URL; JSON and YAML both parse as YAML."""
+    return parse_document(read_document(source))
+
+
+def read_document(source: str | Path) -> dict[str, Any]:
+    """The raw Swagger/OpenAPI document from a local file or an http(s) URL."""
     try:
         if isinstance(source, str) and source.startswith(("http://", "https://")):
             with urllib.request.urlopen(source, timeout=30) as response:
@@ -71,7 +76,7 @@ def load_spec(source: str | Path) -> ParsedSpec:
         raise SpecError(f"Not valid JSON or YAML: {source}") from error
     if not isinstance(document, dict) or not ("swagger" in document or "openapi" in document):
         raise SpecError(f"Not a Swagger/OpenAPI document: {source}")
-    return parse_document(document)
+    return document
 
 
 def parse_document(document: dict[str, Any]) -> ParsedSpec:

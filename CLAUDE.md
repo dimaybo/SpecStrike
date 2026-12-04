@@ -28,4 +28,4 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 5. `generate` — done (fake agent/build tests; real adapters: `atg/agent.py`, `atg/build.py`)
 6. `run` — diagnosis only (fakes for Maven and agent; `agent/failure-diagnoser.md`); fixing test bugs and flaky tests next
 7. `report` — done (Markdown; `build_report` + `render_markdown`)
-8. `init` with auth detection
+8. `init` — wizard with API key and Basic auth done (`atg/init.py`); bearer tokens with login-endpoint detection and token probing next

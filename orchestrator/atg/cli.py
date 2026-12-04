@@ -8,6 +8,7 @@ from pathlib import Path
 from atg.agent import READ_ONLY_TOOLS, AgentSettings, ClaudeAgent, ClaudeDiagnoser
 from atg.build import MavenBuild, MavenRunner, TestRunError
 from atg.generate import GenerateReport, generate
+from atg.init import ConsolePrompter, HttpProber, InitError, init
 from atg.plan import PlanReport, plan
 from atg.report import Report, build_report, render_markdown
 from atg.run import RunReport, run
@@ -23,11 +24,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="atg", description="Generate API integration test suites from OpenAPI specs.")
     parser.add_argument("--db", default="atg.db", help="SQLite database file (default: atg.db)")
     commands = parser.add_subparsers(dest="command", required=True)
+    init_parser = commands.add_parser("init", help="Set up a project: spec, environment, auth; then sync and plan")
+    init_parser.add_argument("--spec", help="Spec URL or file (asked when missing)")
+    init_parser.add_argument("--env", help="Environment name; on an existing project, adds this environment")
+    init_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
     sync_parser = commands.add_parser("sync", help="Parse the spec and mark endpoints new, stale or removed")
     sync_parser.add_argument("source", help="Spec URL or file (Swagger 2.0 / OpenAPI 3.x, JSON or YAML)")
     commands.add_parser("plan", help="Derive test scenarios for new and stale endpoints")
     generate_parser = commands.add_parser("generate", help="Write tests for planned scenarios, one agent session per tag")
-    generate_parser.add_argument("--project", required=True, help="Generated Maven project (created from the template if missing)")
+    generate_parser.add_argument("--project", help="Generated Maven project (default: the one from atg init)")
     generate_parser.add_argument("--tag", action="append", dest="tags", help="Only this tag (repeatable)")
     generate_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
     generate_parser.add_argument("--instructions", default=str(REPO_ROOT / "agent" / "test-writer.md"))
@@ -37,7 +42,8 @@ def main(argv: list[str] | None = None) -> int:
     generate_parser.add_argument("--max-budget-usd", type=float, default=AgentSettings.max_budget_usd,
                                  help="Spending limit per tag session")
     run_parser = commands.add_parser("run", help="Run the suite, rerun failures and classify every failure")
-    run_parser.add_argument("--project", required=True, help="Generated Maven project")
+    run_parser.add_argument("--project", help="Generated Maven project (default: the one from atg init)")
+    run_parser.add_argument("--env", help="Environment to run against (default: the one from atg init)")
     run_parser.add_argument("--instructions", default=str(REPO_ROOT / "agent" / "failure-diagnoser.md"))
     run_parser.add_argument("--model", default=AgentSettings.model)
     run_parser.add_argument("--effort", default="low")
@@ -49,7 +55,14 @@ def main(argv: list[str] | None = None) -> int:
 
     repo = SqliteRepository(args.db)
     try:
-        if args.command == "sync":
+        if args.command in ("generate", "run"):
+            args.project = args.project or repo.setting("project")
+            if not args.project:
+                print("error: no project; pass --project or run atg init first", file=sys.stderr)
+                return 2
+        if args.command == "init":
+            init(ConsolePrompter(), repo, Path(args.template), HttpProber(), spec=args.spec, env=args.env)
+        elif args.command == "sync":
             print_sync_report(sync(args.source, repo))
         elif args.command == "plan":
             print_plan_report(plan(repo), repo)
@@ -66,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
             settings = AgentSettings(model=args.model, effort=args.effort, max_turns=30,
                                      max_budget_usd=args.max_budget_usd, tools=READ_ONLY_TOOLS)
             diagnoser = ClaudeDiagnoser(Path(args.instructions).read_text(encoding="utf-8"), settings)
-            report = run(repo, Path(args.project), MavenRunner(), diagnoser)
+            report = run(repo, Path(args.project), MavenRunner(args.env or repo.setting("env")), diagnoser)
             print_run_report(report)
             if not report.ok:
                 return 1
@@ -74,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
             report = build_report(repo, args.run_id)
             Path(args.out).write_text(render_markdown(report), encoding="utf-8")
             print_report_summary(report, args.out)
-    except TestRunError as error:
+    except (TestRunError, InitError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     except SpecError as error:

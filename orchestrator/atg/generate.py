@@ -55,11 +55,11 @@ def generate(repo: SqliteRepository, project: Path, template: Path, system_promp
     if not pending:
         return GenerateReport(branch=None)
 
-    _ensure_project(project, template)
+    create_project(project, template)
     dependencies = find_dependencies(endpoints)
     tags = order_tags(list(pending), endpoints, dependencies)
     branch = f"gen/{datetime.now():%Y%m%d-%H%M%S}-{'-'.join(tags)}"
-    _git(project, "checkout", "-b", branch)
+    git(project, "checkout", "-b", branch)
 
     report = GenerateReport(branch=branch)
     core_files = sorted(p.relative_to(template) for p in template.rglob("*") if p.is_file() and "target" not in p.parts)
@@ -82,8 +82,8 @@ def _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt
     texts = [outcome.text]
 
     def fail(reason: str) -> TagResult:
-        _git(project, "reset", "--hard", "HEAD")
-        _git(project, "clean", "-fd")
+        git(project, "reset", "--hard", "HEAD")
+        git(project, "clean", "-fd")
         return TagResult(tag=tag, status="failed", reason=reason, cost_usd=cost)
 
     if _hashes(project, core_files) != core_before:
@@ -124,10 +124,10 @@ def _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt
 
     repo.replace_notes(tag, agent_report.core_requests, agent_report.spec_doubts)
 
-    _git(project, "add", "-A")
+    git(project, "add", "-A")
     message = f"Generate {tag} tests\n\n" + "\n".join(
         f"{i} -> {agent_report.scenarios[i]}" for i in implemented)
-    _git(project, "commit", "-q", "--allow-empty", "-m", message)
+    git(project, "commit", "-q", "--allow-empty", "-m", message)
     return TagResult(tag=tag, status="ok", implemented=implemented, skipped=agent_report.skipped,
                      core_requests=agent_report.core_requests, spec_doubts=agent_report.spec_doubts,
                      cost_usd=cost)
@@ -236,16 +236,17 @@ def _package_segment(tag: str) -> str:
 
 # --- project and git -----------------------------------------------------------
 
-def _ensure_project(project: Path, template: Path) -> None:
+def create_project(project: Path, template: Path) -> None:
+    """Copy the template into a new git repository; an existing project is left as it is."""
     if project.exists():
         return
     shutil.copytree(template, project, ignore=shutil.ignore_patterns("target"))
-    _git(project, "init", "-q")
-    _git(project, "add", "-A")
-    _git(project, "commit", "-q", "-m", "Create project from atg template")
+    git(project, "init", "-q")
+    git(project, "add", "-A")
+    git(project, "commit", "-q", "-m", "Create project from atg template")
 
 
-def _git(project: Path, *args: str) -> str:
+def git(project: Path, *args: str) -> str:
     completed = subprocess.run(["git", *args], cwd=project, capture_output=True, text=True)
     if completed.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {completed.stderr.strip()}")

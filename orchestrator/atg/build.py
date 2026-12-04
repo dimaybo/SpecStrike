@@ -44,6 +44,9 @@ class MavenBuild:
 class MavenRunner:
     """Runs the suite with `mvn test`; reruns write a TestNG suite with only the selected invocations."""
 
+    def __init__(self, env: str | None = None) -> None:
+        self.env = env
+
     def run_all(self, project: Path) -> RunResults:
         return self._test(Path(project), [])
 
@@ -57,6 +60,8 @@ class MavenRunner:
     def _test(self, project: Path, args: list[str]) -> RunResults:
         results = project / RESULTS
         results.unlink(missing_ok=True)
+        if self.env:
+            args = [f"-Denv={self.env}", *args]
         completed = subprocess.run([_mvn(), "-q", "-B", "test", "-Dmaven.test.failure.ignore=true", *args],
                                    cwd=project, capture_output=True, text=True)
         if not results.exists():

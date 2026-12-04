@@ -69,6 +69,10 @@ CREATE TABLE IF NOT EXISTS results (
     message     TEXT NOT NULL,
     PRIMARY KEY (run_id, attempt, test_class, method, invocation)
 );
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS notes (
     tag        TEXT NOT NULL,
     kind       TEXT NOT NULL,
@@ -286,6 +290,16 @@ class SqliteRepository:
     def runs(self) -> list[RunRecord]:
         rows = self._db.execute("SELECT * FROM runs ORDER BY id").fetchall()
         return [RunRecord(r["id"], r["started_at"], r["project"], r["git_commit"]) for r in rows]
+
+    # --- settings --------------------------------------------------------
+
+    def setting(self, key: str) -> str | None:
+        row = self._db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._db:
+            self._db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, value))
 
     # --- agent notes -----------------------------------------------------
 
