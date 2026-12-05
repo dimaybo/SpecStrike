@@ -8,9 +8,10 @@ from pathlib import Path
 from atg.agent import READ_ONLY_TOOLS, AgentSettings, ClaudeAgent, ClaudeDiagnoser, ClaudePlanner
 from atg.build import MavenBuild, MavenRunner, TestRunError
 from atg.generate import GenerateReport, generate
-from atg.init import ConsolePrompter, HttpProber, InitError, init, project_roles
+from atg.init import ConsolePrompter, HttpProber, InitError, init, project_default_role, project_roles
 from atg.plan import PlanReport, plan
 from atg.report import Report, build_report, render_markdown
+from atg.review import DEFAULT_FILE as REVIEW_FILE, ReviewReport, review
 from atg.run import RunReport, run
 from atg.repository import SqliteRepository
 from atg.spec import SpecError
@@ -34,6 +35,10 @@ def main(argv: list[str] | None = None) -> int:
         "plan", help="Derive test scenarios for new and stale endpoints; the agent adds scenarios, "
                      "dependencies and role permissions")
     plan_parser.add_argument("--no-agent", action="store_true", help="Only the scenarios derived from the spec")
+    plan_parser.add_argument("--review", action="store_true",
+                             help="Then edit the plan in a YAML file: exclude or correct scenarios, change "
+                                  "dependencies, confirm role permissions")
+    plan_parser.add_argument("--review-file", default=REVIEW_FILE)
     plan_parser.add_argument("--instructions", default=str(REPO_ROOT / "agent" / "plan-writer.md"))
     plan_parser.add_argument("--model", default=AgentSettings.model)
     plan_parser.add_argument("--effort", default="low")
@@ -78,10 +83,14 @@ def main(argv: list[str] | None = None) -> int:
                                          max_budget_usd=args.max_budget_usd, tools=())
                 planner = ClaudePlanner(Path(args.instructions).read_text(encoding="utf-8"), settings)
             project = repo.setting("project")
-            report = plan(repo, planner, project_roles(Path(project)) if project else [])
+            roles = project_roles(Path(project)) if project else []
+            default_role = project_default_role(Path(project), repo.setting("env")) if project else None
+            report = plan(repo, planner, roles, default_role)
             print_plan_report(report, repo)
             if any(result.error for result in report.agent):
                 return 1
+            if args.review:
+                print_review_report(review(repo, ConsolePrompter(), Path(args.review_file), roles, default_role))
         elif args.command == "generate":
             settings = AgentSettings(model=args.model, effort=args.effort, max_turns=args.max_turns,
                                      max_budget_usd=args.max_budget_usd)
@@ -142,8 +151,11 @@ def print_plan_report(report: PlanReport, repo: SqliteRepository) -> None:
         print(key)
         for scenario in repo.scenarios(key):
             if scenario.status != "retired":
-                origin = " (agent)" if scenario.origin == "agent" else ""
-                print(f"  {scenario.id:<8} {scenario.type:<15} {scenario.intent}{origin}")
+                notes = [n for n in ("agent" if scenario.origin == "agent" else "",
+                                     "excluded" if scenario.status == "excluded" else "",
+                                     "reviewed" if scenario.reviewed else "") if n]
+                suffix = f" ({', '.join(notes)})" if notes else ""
+                print(f"  {scenario.id:<8} {scenario.type:<15} {scenario.intent}{suffix}")
     for result in report.agent:
         if result.error:
             print(f"{result.tag}: planning failed ({result.error}); its endpoints are planned again next time")
@@ -154,9 +166,17 @@ def print_plan_report(report: PlanReport, repo: SqliteRepository) -> None:
             print(f"  rejected: {line}")
     proposed = [p for p in repo.permissions() if not p.confirmed]
     if proposed:
-        print(f"{len(proposed)} role permissions await review: atg plan --review")
+        print(f"{len(proposed)} proposed role permissions are not used until confirmed: atg plan --review")
     if report.agent:
         print(f"planning cost ${report.cost_usd:.2f}")
+
+
+def print_review_report(report: ReviewReport) -> None:
+    print(f"review applied: {len(report.edited)} scenarios edited, {len(report.excluded)} excluded, "
+          f"{len(report.restored)} restored, {report.dependencies_changed} dependencies changed, "
+          f"{report.permissions_confirmed} permissions confirmed")
+    if report.plan and (report.plan.added or report.plan.retired):
+        print(f"role scenarios: {len(report.plan.added)} added, {len(report.plan.retired)} retired")
 
 
 def print_generate_report(report: GenerateReport) -> None:

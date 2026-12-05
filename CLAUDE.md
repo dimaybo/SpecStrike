@@ -25,7 +25,7 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 1. Template + test-writer instructions — done
 2. Spike: generate Petstore's `pet` tag by hand with `agent/test-writer.md`, judge the output, tune the instructions — done (`spikes/`, gitignored; run 2 = 0 test bugs, all failures are Petstore diverging from its spec)
 3. `sync` — done (tests at two seams: `load_spec` and `sync(source, repo)`)
-4. `plan` — spec-derived scenarios, agent additions, dependency map and proposed role matrix done (`atg/plan_agent.py`; the agent only sees endpoints whose hash it hasn't planned); `--review` (edit/prune, confirm permissions, 403 scenarios from confirmed cells) next
+4. `plan` — done: spec-derived scenarios, agent additions, dependency map, role matrix (`atg/plan_agent.py`; the agent only sees endpoints whose hash it hasn't planned); `--review` (`atg/review.py`): a YAML file to exclude or correct scenarios, change dependencies and confirm permissions; review decisions outlast re-plans. Review covers only new and stale endpoints, so role scenarios for already generated endpoints wait until they are planned again
 5. `generate` — done (fake agent/build tests; real adapters: `atg/agent.py`, `atg/build.py`)
 6. `run` — diagnosis only (fakes for Maven and agent; `agent/failure-diagnoser.md`); fixing test bugs and flaky tests next
 7. `report` — done (Markdown; `build_report` + `render_markdown`)

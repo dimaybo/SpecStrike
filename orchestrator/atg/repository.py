@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS scenarios (
     origin          TEXT NOT NULL,
     status          TEXT NOT NULL,
     implemented_by  TEXT,
+    reviewed        INTEGER NOT NULL DEFAULT 0,
     UNIQUE (endpoint_key, type, target)
 );
 CREATE TABLE IF NOT EXISTS runs (
@@ -120,9 +121,12 @@ class ScenarioRecord:
     origin: str
     """`derived` from the spec by rules, or `agent` when proposed during planning."""
     status: str
-    """`planned`, `implemented` or `retired`."""
+    """`planned`, `implemented`, `retired` (the spec or the agent no longer supports it)
+    or `excluded` (a person dropped it in review)."""
     implemented_by: str | None = None
     """`TestClass#method` that implements the scenario."""
+    reviewed: bool = False
+    """A person set its status and intent in review; re-planning leaves them as they are."""
 
 
 @dataclass(frozen=True)
@@ -202,6 +206,9 @@ class SqliteRepository:
         self._db = sqlite3.connect(str(path))
         self._db.row_factory = sqlite3.Row
         self._db.executescript(_SCHEMA)
+        columns = {row["name"] for row in self._db.execute("PRAGMA table_info(scenarios)")}
+        if "reviewed" not in columns:
+            self._db.execute("ALTER TABLE scenarios ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0")
 
     def close(self) -> None:
         self._db.close()
@@ -276,17 +283,29 @@ class SqliteRepository:
             ).fetchone()
             scenario_id = f"SCN-{highest + 1}"
             self._db.execute(
-                "INSERT INTO scenarios VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'planned', NULL)",
+                "INSERT INTO scenarios VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'planned', NULL, 0)",
                 (scenario_id, endpoint_key, type_, target, expected_status, int(assumed), intent, origin),
             )
         return scenario_id
 
     def update_scenario(self, scenario_id: str, expected_status: int, assumed: bool, intent: str, status: str) -> None:
+        """A planning update: it replaces a person's review edits."""
         with self._db:
             self._db.execute(
-                "UPDATE scenarios SET expected_status = ?, assumed = ?, intent = ?, status = ? WHERE id = ?",
+                "UPDATE scenarios SET expected_status = ?, assumed = ?, intent = ?, status = ?, reviewed = 0 WHERE id = ?",
                 (expected_status, int(assumed), intent, status, scenario_id),
             )
+
+    def review_scenario(self, scenario_id: str, expected_status: int, assumed: bool, intent: str) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE scenarios SET expected_status = ?, assumed = ?, intent = ?, reviewed = 1 WHERE id = ?",
+                (expected_status, int(assumed), intent, scenario_id),
+            )
+
+    def set_scenario_status(self, scenario_id: str, status: str) -> None:
+        with self._db:
+            self._db.execute("UPDATE scenarios SET status = ? WHERE id = ?", (status, scenario_id))
 
 
     def mark_scenario_implemented(self, scenario_id: str, test_ref: str) -> None:
@@ -307,12 +326,14 @@ class SqliteRepository:
             self._db.execute("INSERT OR REPLACE INTO agent_plans VALUES (?, ?)", (endpoint_key, hash_))
 
     def dependencies(self) -> list[DependencyRecord]:
-        """One producer per (endpoint, field): an agent row replaces the derived one."""
+        """One producer per (endpoint, field): review beats agent beats derived. A review row
+        without a producer says that no endpoint produces the field."""
         rows = self._db.execute(
-            "SELECT * FROM dependencies ORDER BY endpoint_key, field, origin = 'agent'").fetchall()
+            "SELECT * FROM dependencies ORDER BY endpoint_key, field, "
+            "CASE origin WHEN 'derived' THEN 0 WHEN 'agent' THEN 1 ELSE 2 END").fetchall()
         chosen = {(r["endpoint_key"], r["field"]): DependencyRecord(
             r["endpoint_key"], r["field"], r["producer_key"], r["origin"]) for r in rows}
-        return list(chosen.values())
+        return [d for d in chosen.values() if d.producer_key]
 
     def replace_dependencies(self, origin: str, endpoint_keys: list[str],
                              dependencies: list[tuple[str, str, str]]) -> None:
@@ -336,6 +357,13 @@ class SqliteRepository:
                                  [(key,) for key in endpoint_keys])
             self._db.executemany("INSERT OR IGNORE INTO role_permissions VALUES (?, ?, ?, ?, 0)",
                                  [(r, e, int(a), reason) for r, e, a, reason in proposals])
+
+    def confirm_permissions(self, endpoint_keys: list[str], cells: list[tuple[str, str, bool, str]]) -> None:
+        """The reviewed matrix of these endpoints: exactly `cells` (role, endpoint, allowed, reason), confirmed."""
+        with self._db:
+            self._db.executemany("DELETE FROM role_permissions WHERE endpoint_key = ?", [(k,) for k in endpoint_keys])
+            self._db.executemany("INSERT INTO role_permissions VALUES (?, ?, ?, ?, 1)",
+                                 [(r, e, int(a), reason) for r, e, a, reason in cells])
 
     # --- runs ------------------------------------------------------------
 
@@ -415,6 +443,7 @@ def _scenario(row: sqlite3.Row) -> ScenarioRecord:
         origin=row["origin"],
         status=row["status"],
         implemented_by=row["implemented_by"],
+        reviewed=bool(row["reviewed"]),
     )
 
 

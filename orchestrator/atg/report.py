@@ -48,7 +48,7 @@ class Report:
 def build_report(repo: SqliteRepository, run_id: int | None = None) -> Report:
     endpoints = [e for e in repo.endpoints() if e.status != "removed"]
     tag_of = {e.key: e.tag for e in endpoints}
-    scenarios = [s for s in repo.scenarios() if s.status != "retired" and s.endpoint_key in tag_of]
+    scenarios = [s for s in repo.scenarios() if s.status not in ("retired", "excluded") and s.endpoint_key in tag_of]
 
     per_tag: dict[str, list[int]] = {}
     for endpoint in endpoints:

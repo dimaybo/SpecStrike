@@ -66,7 +66,8 @@ def planning_input(tag: str, endpoints: list[EndpointRecord], all_endpoints: lis
               "| --- | --- | --- | --- | --- |"]
     for s in scenarios:
         if s.endpoint_key in keys and s.status != "retired":
-            lines.append(f"| {s.endpoint_key} | {s.type} | {s.target or '-'} | {s.expected_status} | {s.intent} |")
+            dropped = " (excluded by a person: leave it out)" if s.status == "excluded" else ""
+            lines.append(f"| {s.endpoint_key} | {s.type} | {s.target or '-'} | {s.expected_status} | {s.intent}{dropped} |")
     lines += ["", "## Known dependencies", ""]
     known = [d for d in dependencies if d.endpoint_key in keys]
     if known:

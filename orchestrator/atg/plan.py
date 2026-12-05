@@ -179,9 +179,11 @@ class PlanReport:
         return sum(result.cost_usd for result in self.agent)
 
 
-def plan(repo, planner: Planner | None = None, roles: list[str] | None = None) -> PlanReport:
+def plan(repo, planner: Planner | None = None, roles: list[str] | None = None,
+         default_role: str | None = None) -> PlanReport:
     """Derive scenarios for new and stale endpoints; with a planner, the agent then adds scenarios,
-    dependencies and role permissions for endpoints it has not seen in their current form."""
+    dependencies and role permissions for endpoints it has not seen in their current form.
+    Confirmed permission cells become `auth` scenarios as that role."""
     report = PlanReport(planned_endpoints=[], added=[], retired=[])
     endpoints = repo.endpoints()
     for endpoint in endpoints:
@@ -201,7 +203,32 @@ def plan(repo, planner: Planner | None = None, roles: list[str] | None = None) -
             report.agent.append(result)
             report.added += result.added
             report.retired += result.retired
+
+    confirmed: dict[str, list] = {}
+    for cell in repo.permissions():
+        if cell.confirmed:
+            confirmed.setdefault(cell.endpoint_key, []).append(cell)
+    for endpoint in endpoints:
+        if endpoint.status in PLANNED_ENDPOINT_STATUSES:
+            wanted = permission_scenarios(endpoint, confirmed.get(endpoint.key, []), default_role)
+            _apply(repo, endpoint.key, "review", wanted, report.added, report.retired)
     return report
+
+
+def permission_scenarios(endpoint, cells: list, default_role: str | None) -> list[tuple[str, str, int, bool, str]]:
+    """Forbidden -> 403 as that role; allowed -> the success status as that role (the default role's
+    happy path already covers it)."""
+    statuses = _documented_statuses(endpoint.definition)
+    success, success_assumed = _success_status(statuses)
+    wanted = []
+    for cell in sorted(cells, key=lambda c: c.role):
+        if cell.allowed and cell.role == default_role:
+            continue
+        status, assumed = (success, success_assumed) if cell.allowed else (403, 403 not in statuses)
+        verb = "may" if cell.allowed else "may not"
+        wanted.append(("auth", f"role.{cell.role}", status, assumed,
+                       _with_status(f"Request as role `{cell.role}`, which {verb} call it", status, assumed)))
+    return wanted
 
 
 def _apply(repo, endpoint_key: str, origin: str, wanted: list[tuple[str, str, int, bool, str]],
@@ -216,8 +243,9 @@ def _apply(repo, endpoint_key: str, origin: str, wanted: list[tuple[str, str, in
             continue
         if current.status == "retired":
             added.append(current.id)
-        repo.update_scenario(current.id, status, assumed, intent,
-                             "planned" if current.status == "retired" else current.status)
+            repo.update_scenario(current.id, status, assumed, intent, "planned")
+        elif not current.reviewed:
+            repo.update_scenario(current.id, status, assumed, intent, current.status)
     wanted_now = {(type_, target) for type_, target, *_ in wanted}
     for identity, scenario in existing.items():
         if scenario.status != "retired" and identity not in wanted_now:

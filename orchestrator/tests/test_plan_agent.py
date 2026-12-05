@@ -4,7 +4,7 @@ import pytest
 import yaml
 
 from atg.agent import check_tool_use
-from atg.init import project_roles
+from atg.init import project_default_role, project_roles
 from atg.plan import plan
 from atg.plan_agent import PlanReportError, read_proposals
 from atg.repository import SqliteRepository
@@ -257,3 +257,12 @@ def test_documentation_is_kept_without_changing_the_definition_hash(tmp_path):
     assert after.hash == before.hash
     assert after.definition["response_descriptions"]["404"] == "No such pet"
     assert after.definition["summary"] == "Replace a pet"
+
+
+def test_default_role_comes_from_the_environment_config(tmp_path):
+    resources = tmp_path / "src/test/resources"
+    resources.mkdir(parents=True)
+    (resources / "qa.properties").write_text("base.url=http://x\nauth.default.role=admin\n", encoding="utf-8")
+
+    assert project_default_role(tmp_path, "qa") == "admin"
+    assert project_default_role(tmp_path, "uat") is None

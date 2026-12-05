@@ -67,7 +67,7 @@ Pick the body style from the endpoint's `consumes`. Valid payloads are models; m
 | `constraint` | DataProvider over values just outside each constraint (`minimum - 1`, `maxLength + 1`, a value outside `enum`, wrong `format`) → documented 4xx |
 | `type` | DataProvider over wrong JSON types for a field or path parameter (string for integer, decimal, `null`, overflow) → documented 4xx |
 | `status-code` | The request the spec documents for that status (e.g. unknown ID → 404) |
-| `auth` | `AuthContext.asAnonymous()` → 401, or a role the permission matrix forbids → 403 |
+| `auth` | `AuthContext.asAnonymous()` → 401; or `AuthContext.asUser("<role>")` for the role named in the intent → 403 when the role may not call the endpoint, the success status (as in `happy`) when it may |
 
 When the spec documents no status for a negative case, the expected status is `400` and the scenario intent will say so.
 

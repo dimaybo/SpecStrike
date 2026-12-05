@@ -121,6 +121,17 @@ def default_base_url(document: dict[str, Any], source: str) -> str | None:
     return url.rstrip("/")
 
 
+def project_default_role(project: Path, env: str | None) -> str | None:
+    """`auth.default.role` of the environment's config."""
+    config = Path(project) / RESOURCES / f"{env}.properties"
+    if not env or not config.exists():
+        return None
+    for line in config.read_text(encoding="utf-8").splitlines():
+        if line.strip().startswith("auth.default.role="):
+            return line.split("=", 1)[1].strip() or None
+    return None
+
+
 def project_roles(project: Path) -> list[str]:
     """Role names from the project's credentials files, in the order first written."""
     roles: list[str] = []
