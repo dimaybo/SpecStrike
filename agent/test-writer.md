@@ -18,7 +18,7 @@ The session prompt gives you:
 1. **Read the project.** Read the core files listed under Core, every existing class named in Inputs, and in `update` mode every file of the stale endpoints. Done when you can name the method you will call to send each kind of request.
 2. **Endpoint paths.** Add the tag's paths to `api.endpoint.Endpoint`. Done when every endpoint in Inputs has a constant or a path method.
 3. **Models and enums.** Write a model for every schema the tag's endpoints use that no existing class covers, and an enum for every `enum` property. Done when each model has every schema property with the type the schema states, and its `randomXxxModel()` factory produces a value that validates against the schema (required fields set, `enum`, `minimum`/`maximum`, `minLength`/`maxLength`, `format` respected).
-4. **Helpers.** Write one `<Tag>Helper` with the calls other tests need: create a valid entity, fetch one, find a non-existing ID. Every create call registers its cleanup. Done when every dependency in Inputs is served by a helper method.
+4. **Helpers.** Write one `<Tag>Helper` with the calls this tag's tests and the dependencies in Inputs use, such as create a valid entity, fetch one, or find a non-existing ID for a 404 scenario. Every create call registers its cleanup. A helper that searches (for a free ID, for a state) tries a fixed number of times and then throws `IllegalStateException`, so an API that never answers as hoped fails one test instead of hanging the run. Done when every dependency in Inputs is served by a helper method and every helper method has a caller.
 5. **Assertions.** Write `<Tag>Assertions` for field-by-field comparisons and error-body checks the tests repeat. Done when no test repeats the same assertion block twice.
 6. **Tests.** One test class per endpoint and method; one `@Test` method per scenario. Done when every scenario ID in Inputs appears in exactly one `@Test(description = "SCN-<n>")`, or is listed as skipped in your report with the reason.
 7. **Compile.** Run `mvn -q -B test-compile` in the project root and fix every error. Done when it exits 0.
@@ -106,12 +106,12 @@ Edit the existing files in place. Keep every line a person changed that still ag
 
 ## Report
 
-End your session with this, and nothing after it:
+End your session with this, and nothing after it. The tool compiles the project and runs the tests itself, so the report covers only the code you wrote and the spec you read:
 
 ```
 FILES: <every file created or changed, one per line>
 SCENARIOS: <SCN-id> -> <TestClass>#<method>, one per line
 SKIPPED: <SCN-id>: <reason> (`core` when the core lacks a capability), one per line, or "none"
 CORE REQUESTS: <what the core lacks and which scenario needs it>, or "none"
-SPEC DOUBTS: <places where the spec looked wrong or ambiguous and what you assumed>, or "none"
+SPEC DOUBTS: <a statement the spec makes, or leaves out, that looked wrong or ambiguous; the assumption you made; the scenario IDs it affects>, one per line, or "none"
 ```
