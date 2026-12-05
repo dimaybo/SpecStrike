@@ -99,6 +99,14 @@ CREATE TABLE IF NOT EXISTS role_permissions (
     confirmed    INTEGER NOT NULL,
     PRIMARY KEY (role, endpoint_key)
 );
+CREATE TABLE IF NOT EXISTS fixes (
+    run_id  INTEGER NOT NULL REFERENCES runs(id),
+    case_id TEXT NOT NULL,
+    class   TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    detail  TEXT NOT NULL,
+    PRIMARY KEY (run_id, case_id)
+);
 CREATE TABLE IF NOT EXISTS diagnoses (
     run_id      INTEGER NOT NULL REFERENCES runs(id),
     scenario_id TEXT NOT NULL,
@@ -151,6 +159,18 @@ class DiagnosisRecord:
     class_: str
     """test-bug, api-bug, spec-mismatch, environment, flaky, blocked or undiagnosed."""
     reason: str
+
+
+@dataclass(frozen=True)
+class FixRecord:
+    run_id: int
+    case_id: str
+    """`SCN-n`, or `SETUP-n` for a setup method that blocked scenarios."""
+    class_: str
+    """`test-bug` or `flaky`."""
+    outcome: str
+    """`fixed` (passed every verification rerun), `not-fixed` or `rejected` (the change was dropped)."""
+    detail: str
 
 
 @dataclass(frozen=True)
@@ -424,6 +444,15 @@ class SqliteRepository:
     def notes(self) -> list[NoteRecord]:
         rows = self._db.execute("SELECT * FROM notes ORDER BY tag, kind, rowid").fetchall()
         return [NoteRecord(r["tag"], r["kind"], r["text"], r["created_at"]) for r in rows]
+
+    def add_fix(self, run_id: int, case_id: str, class_: str, outcome: str, detail: str) -> None:
+        with self._db:
+            self._db.execute("INSERT OR REPLACE INTO fixes VALUES (?, ?, ?, ?, ?)",
+                             (run_id, case_id, class_, outcome, detail))
+
+    def fixes(self, run_id: int) -> list[FixRecord]:
+        rows = self._db.execute("SELECT * FROM fixes WHERE run_id = ? ORDER BY rowid", (run_id,)).fetchall()
+        return [FixRecord(r["run_id"], r["case_id"], r["class"], r["outcome"], r["detail"]) for r in rows]
 
     def diagnoses(self, run_id: int) -> list[DiagnosisRecord]:
         rows = self._db.execute("SELECT * FROM diagnoses WHERE run_id = ?", (run_id,)).fetchall()

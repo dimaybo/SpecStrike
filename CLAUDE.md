@@ -9,6 +9,7 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 | `template/` | Maven project copied into every generated suite. Its core files are read-only for the agent; changes here change every future suite. Its own core tests (`src/test/java/api/core`, `core-suite.xml`) stay out of copies; run them from `template/` with `mvn test -Dsuite=src/test/resources/testng/core-suite.xml` |
 | `agent/plan-writer.md` | System prompt for the per-tag planning sessions (no tools; extra scenarios, dependencies, role permissions) |
 | `agent/test-writer.md` | System prompt for the per-tag code-writing sessions |
+| `agent/test-fixer.md` | System prompt for the per-tag fix sessions; `atg/fix.py:fixer_prompt` appends `test-writer.md`'s Reference section |
 | `agent/failure-diagnoser.md` | System prompt for the read-only per-tag failure diagnosis sessions |
 | `orchestrator/` | Python CLI `atg` (`init`, `sync`, `plan`, `generate`, `run`, `report`, `all`); `atg/spec.py` parser, `atg/repository.py` SQLite, one module per command. Setup: `python -m venv .venv` then `.venv/Scripts/python -m pip install -e ".[dev]"`; tests: `.venv/Scripts/python -m pytest` |
 
@@ -27,6 +28,6 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 3. `sync` — done (tests at two seams: `load_spec` and `sync(source, repo)`)
 4. `plan` — done: spec-derived scenarios, agent additions, dependency map, role matrix (`atg/plan_agent.py`; the agent only sees endpoints whose hash it hasn't planned); `--review` (`atg/review.py`): a YAML file to exclude or correct scenarios, change dependencies and confirm permissions; review decisions outlast re-plans. Review covers only new and stale endpoints, so role scenarios for already generated endpoints wait until they are planned again
 5. `generate` — done (fake agent/build tests; real adapters: `atg/agent.py`, `atg/build.py`)
-6. `run` — diagnosis only (fakes for Maven and agent; `agent/failure-diagnoser.md`); fixing test bugs and flaky tests next
+6. `run` — done: diagnosis (`agent/failure-diagnoser.md`), then fixing of test bugs and flaky tests (`atg/fix.py`, `agent/test-fixer.md` + the Reference section of `test-writer.md`) on a `fix/...` branch; a fix counts only when the affected classes pass 3 verification reruns with no regressions; `--no-fix` to diagnose only
 7. `report` — done (Markdown; `build_report` + `render_markdown`)
 8. `init` — done (`atg/init.py`, `atg/login.py`): API key, Basic and bearer (login endpoint with reusable or per-call tokens, or fixed tokens); OAuth2 not supported

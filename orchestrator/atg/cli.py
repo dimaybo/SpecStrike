@@ -12,7 +12,9 @@ from atg.init import ConsolePrompter, HttpProber, InitError, init, project_defau
 from atg.plan import PlanReport, plan
 from atg.report import Report, build_report, render_markdown
 from atg.review import DEFAULT_FILE as REVIEW_FILE, ReviewReport, review
-from atg.run import RunReport, run
+from atg.fix import fixer_prompt
+from atg.generate import core_files
+from atg.run import Fixing, RunReport, run
 from atg.repository import SqliteRepository
 from atg.spec import SpecError
 from atg.sync import SyncReport, sync
@@ -60,6 +62,13 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument("--model", default=AgentSettings.model)
     run_parser.add_argument("--effort", default="low")
     run_parser.add_argument("--max-budget-usd", type=float, default=1.0, help="Spending limit per diagnosis session")
+    run_parser.add_argument("--no-fix", action="store_true", help="Diagnose only; leave test bugs and flaky tests")
+    run_parser.add_argument("--fix-instructions", default=str(REPO_ROOT / "agent" / "test-fixer.md"))
+    run_parser.add_argument("--fix-model", default=AgentSettings.model)
+    run_parser.add_argument("--fix-effort", default=AgentSettings.effort)
+    run_parser.add_argument("--fix-budget-usd", type=float, default=AgentSettings.max_budget_usd,
+                            help="Spending limit per fix session")
+    run_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
     report_parser = commands.add_parser("report", help="Write coverage, last run, spec drift and agent notes as Markdown")
     report_parser.add_argument("--out", default="atg-report.md", help="Markdown file (default: atg-report.md)")
     report_parser.add_argument("--run", type=int, dest="run_id", help="Run to report (default: the latest)")
@@ -104,7 +113,14 @@ def main(argv: list[str] | None = None) -> int:
             settings = AgentSettings(model=args.model, effort=args.effort, max_turns=30,
                                      max_budget_usd=args.max_budget_usd, tools=READ_ONLY_TOOLS)
             diagnoser = ClaudeDiagnoser(Path(args.instructions).read_text(encoding="utf-8"), settings)
-            report = run(repo, Path(args.project), MavenRunner(args.env or repo.setting("env")), diagnoser)
+            fixing = None
+            if not args.no_fix:
+                fix_settings = AgentSettings(model=args.fix_model, effort=args.fix_effort,
+                                             max_budget_usd=args.fix_budget_usd)
+                prompt = fixer_prompt(Path(args.fix_instructions).read_text(encoding="utf-8"),
+                                      (REPO_ROOT / "agent" / "test-writer.md").read_text(encoding="utf-8"))
+                fixing = Fixing(ClaudeAgent(fix_settings), MavenBuild(), prompt, core_files(Path(args.template)))
+            report = run(repo, Path(args.project), MavenRunner(args.env or repo.setting("env")), diagnoser, fixing)
             print_run_report(report)
             if not report.ok:
                 return 1
@@ -211,6 +227,14 @@ def print_run_report(report: RunReport) -> None:
         print(f"failing test without a scenario ID: {test}")
     if report.cost_usd:
         print(f"diagnosis cost ${report.cost_usd:.2f}")
+    fix = report.fix
+    if fix is not None and fix.skipped:
+        print(f"fixes skipped: {fix.skipped}")
+    elif fix is not None and fix.outcomes:
+        print(f"fixes on branch {fix.branch}:")
+        for case_id, (outcome, detail) in sorted(fix.outcomes.items(), key=lambda e: (e[0][:2], int(e[0].split("-")[1]))):
+            print(f"  {case_id:<8} {outcome:<10} {detail}")
+        print(f"fix cost ${fix.cost_usd:.2f}")
 
 
 def print_report_summary(report: Report, out: str) -> None:

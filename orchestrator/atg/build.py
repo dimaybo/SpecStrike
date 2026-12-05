@@ -84,8 +84,9 @@ def rerun_suite_xml(base_suite: str, selection: dict[tuple[str, str], list[int]]
         for test_class, methods in by_class.items():
             methods_element = ET.SubElement(ET.SubElement(classes, "class", name=test_class), "methods")
             for method, positions in methods:
-                ET.SubElement(methods_element, "include", name=method,
-                              **{"invocation-numbers": " ".join(str(p) for p in positions)})
+                # No positions: every invocation of the method.
+                numbers = {"invocation-numbers": " ".join(str(p) for p in positions)} if positions else {}
+                ET.SubElement(methods_element, "include", name=method, **numbers)
     body = ET.tostring(root, encoding="unicode")
     return ('<?xml version="1.0" encoding="UTF-8"?>\n'
             '<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">\n' + body + "\n")

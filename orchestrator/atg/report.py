@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from atg.repository import NoteRecord, SqliteRepository
+from atg.repository import FixRecord, NoteRecord, SqliteRepository
 
 DRIFT_STATUSES = ("new", "stale", "removed")
 CLASS_ORDER = ("test-bug", "flaky", "api-bug", "spec-mismatch", "environment", "blocked", "undiagnosed")
@@ -31,6 +31,8 @@ class RunSummary:
     """Class -> [(scenario ID, reason)]."""
     newly_failing: list[str] = field(default_factory=list)
     newly_passing: list[str] = field(default_factory=list)
+    fixes: list[FixRecord] = field(default_factory=list)
+    """The agent's fixes of test bugs and flaky tests after this run, each proven by reruns or not."""
 
 
 @dataclass
@@ -92,7 +94,8 @@ def _run_summary(repo: SqliteRepository, run_id: int | None) -> RunSummary | Non
     diagnoses = repo.diagnoses(run.id)
     summary = RunSummary(id=run.id, started_at=run.started_at, git_commit=run.git_commit,
                          previous_id=previous.id if previous else None,
-                         total=len(first_attempt), passed=sum(r.status == "PASS" for r in first_attempt))
+                         total=len(first_attempt), passed=sum(r.status == "PASS" for r in first_attempt),
+                         fixes=repo.fixes(run.id))
     for d in diagnoses:
         summary.failures.setdefault(d.class_, []).append((d.scenario_id, d.reason))
     summary.failures = {c: summary.failures[c] for c in CLASS_ORDER if c in summary.failures} | {
@@ -132,6 +135,14 @@ def render_markdown(report: Report) -> str:
         for class_, entries in run.failures.items():
             lines += ["", f"### {class_} ({len(entries)})", ""]
             lines += [f"- {scenario_id}: {reason}" for scenario_id, reason in entries]
+        if run.fixes:
+            fixed = [f for f in run.fixes if f.outcome == "fixed"]
+            counts = ", ".join(f"{sum(f.class_ == c for f in fixed)}/{sum(f.class_ == c for f in run.fixes)} {c}"
+                               for c in ("test-bug", "flaky") if any(f.class_ == c for f in run.fixes))
+            lines += ["", f"### Fixes ({counts} fixed)", "",
+                      "Fixed means the scenario passed every verification rerun; fixes are on a `fix/...` "
+                      "branch for review.", ""]
+            lines += [f"- {f.case_id} ({f.class_}): **{f.outcome}**, {f.detail}" for f in run.fixes]
         if run.previous_id is not None and (run.newly_failing or run.newly_passing):
             lines += ["", f"Since run {run.previous_id}:"]
             if run.newly_failing:

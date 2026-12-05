@@ -8,6 +8,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
+from atg.agent import Agent
+from atg.build import Build
+from atg.fix import FixCase, FixReport, fix
 from atg.results import ConfigFailure, DiagnosisError, RunResults, TestRun, parse_diagnosis
 from atg.repository import ScenarioRecord, SqliteRepository
 
@@ -38,6 +41,16 @@ class Diagnoser(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Fixing:
+    """What `run` needs to fix test bugs and flaky tests after diagnosing them."""
+    agent: Agent
+    build: Build
+    system_prompt: str
+    core: list[Path]
+    """Template files the session may not change."""
+
+
 @dataclass
 class RunReport:
     run_id: int
@@ -48,6 +61,7 @@ class RunReport:
     untracked_failures: list[str] = field(default_factory=list)
     """`Class#method` of failing tests without a scenario ID."""
     cost_usd: float = 0.0
+    fix: FixReport | None = None
 
     @property
     def ok(self) -> bool:
@@ -62,7 +76,8 @@ class _Case:
     histories: list[list[TestRun]]
 
 
-def run(repo: SqliteRepository, project: Path, runner: TestRunner, diagnoser: Diagnoser) -> RunReport:
+def run(repo: SqliteRepository, project: Path, runner: TestRunner, diagnoser: Diagnoser,
+        fixing: Fixing | None = None) -> RunReport:
     project = Path(project)
     run_id = repo.start_run(str(project.resolve()), _git_commit(project))
     first = runner.run_all(project)
@@ -122,7 +137,38 @@ def run(repo: SqliteRepository, project: Path, runner: TestRunner, diagnoser: Di
     for scenario_id, (class_, reason) in report.diagnoses.items():
         repo.add_diagnosis(run_id, scenario_id, class_, reason)
     report.untracked_failures = sorted(set(report.untracked_failures))
+
+    if fixing is not None:
+        fix_cases = _fix_cases(repo, cases, report.diagnoses, setups, answers)
+        definitions = {k: e.definition for k in {key for c in fix_cases for key in c.endpoint_keys}
+                       if (e := repo.endpoint(k)) is not None}
+        report.fix = fix(project, fix_cases, first, runner, fixing.agent, fixing.build, fixing.system_prompt,
+                         fixing.core, definitions)
+        classes = {case.id: case.class_ for case in fix_cases}
+        for case_id, (outcome, detail) in report.fix.outcomes.items():
+            repo.add_fix(run_id, case_id, classes[case_id], outcome, detail)
     return report
+
+
+def _fix_cases(repo, cases: dict[str, _Case], diagnoses: dict[str, tuple[str, str]],
+               setups: dict[str, tuple[ConfigFailure, list[_Case]]],
+               answers: dict[str, tuple[str, str]]) -> list[FixCase]:
+    """Test bugs, flaky scenarios and setup methods diagnosed as test bugs."""
+    fix_cases = []
+    for scenario_id, case in cases.items():
+        class_, reason = diagnoses.get(scenario_id, ("", ""))
+        if class_ in ("test-bug", "flaky"):
+            keys = [case.scenario.endpoint_key] if case.scenario is not None else []
+            fix_cases.append(FixCase(scenario_id, class_, reason, _tag(repo, case), case.histories[0][0].test_class,
+                                     [scenario_id], "\n".join(_case_lines(case)), keys))
+    for setup_id, (failure, blocked_cases) in setups.items():
+        class_, reason = answers.get(setup_id, ("", ""))
+        if class_ == "test-bug":
+            keys = list(dict.fromkeys(c.scenario.endpoint_key for c in blocked_cases if c.scenario is not None))
+            fix_cases.append(FixCase(setup_id, "test-bug", reason, _tag(repo, blocked_cases[0]), failure.test_class,
+                                     [c.scenario_id for c in blocked_cases],
+                                     "\n".join(_setup_lines(failure, blocked_cases)), keys))
+    return fix_cases
 
 
 # --- classification without the agent ---------------------------------------------
@@ -234,27 +280,11 @@ def diagnosis_input(repo: SqliteRepository, project: Path, tag: str, cases: list
              "failed on all of them.", ""]
     endpoint_keys: list[str] = []
     for case in cases:
-        scenario = case.scenario
-        lines += [f"## {case.scenario_id}", ""]
-        if scenario is not None:
-            documented = "assumed, not documented" if scenario.assumed else "documented"
-            lines += [f"- **Endpoint:** `{scenario.endpoint_key}`",
-                      f"- **Type:** {scenario.type} {scenario.target}".rstrip(),
-                      f"- **Intent:** {scenario.intent}",
-                      f"- **Expected status:** {scenario.expected_status} ({documented})"]
-            if scenario.endpoint_key not in endpoint_keys:
-                endpoint_keys.append(scenario.endpoint_key)
-        for history in case.histories:
-            test = next((a for a in history if a.status == "FAIL"), history[0])
-            params = f" with params {json.dumps(test.params)}" if test.params else ""
-            lines += ["", f"### `{test.test_class}#{test.method}` run {test.invocation}{params}", "",
-                      f"Exception `{test.exception}`:", "", "```", _trim(test.message), "```"]
-        lines.append("")
+        lines += [f"## {case.scenario_id}", ""] + _case_lines(case) + [""]
+        if case.scenario is not None and case.scenario.endpoint_key not in endpoint_keys:
+            endpoint_keys.append(case.scenario.endpoint_key)
     for setup_id, (failure, blocked_cases) in setups.items():
-        blocked_ids = ", ".join(c.scenario_id for c in blocked_cases)
-        lines += [f"## {setup_id}", "",
-                  f"- **Setup method:** `{failure.test_class}#{failure.method}` failed and blocked {blocked_ids}",
-                  f"- **Exception:** `{failure.exception}`", "", "```", _trim(failure.message), "```", ""]
+        lines += [f"## {setup_id}", ""] + _setup_lines(failure, blocked_cases) + [""]
         for case in blocked_cases:
             if case.scenario is not None and case.scenario.endpoint_key not in endpoint_keys:
                 endpoint_keys.append(case.scenario.endpoint_key)
@@ -264,6 +294,31 @@ def diagnosis_input(repo: SqliteRepository, project: Path, tag: str, cases: list
         if endpoint is not None:
             lines += [f"### {key}", "", "```json", json.dumps(endpoint.definition, indent=1), "```", ""]
     return "\n".join(lines)
+
+
+def _case_lines(case: _Case) -> list[str]:
+    """The scenario and its failing test runs, one failing attempt each."""
+    lines = []
+    scenario = case.scenario
+    if scenario is not None:
+        documented = "assumed, not documented" if scenario.assumed else "documented"
+        lines += [f"- **Endpoint:** `{scenario.endpoint_key}`",
+                  f"- **Type:** {scenario.type} {scenario.target}".rstrip(),
+                  f"- **Intent:** {scenario.intent}",
+                  f"- **Expected status:** {scenario.expected_status} ({documented})"]
+    for history in case.histories:
+        test = next((a for a in history if a.status == "FAIL"), history[0])
+        params = f" with params {json.dumps(test.params)}" if test.params else ""
+        outcomes = "".join("P" if a.status == "PASS" else "F" if a.status == "FAIL" else "S" for a in history)
+        lines += ["", f"### `{test.test_class}#{test.method}` run {test.invocation}{params}", "",
+                  f"Attempts: {outcomes}. Exception `{test.exception}`:", "", "```", _trim(test.message), "```"]
+    return lines
+
+
+def _setup_lines(failure: ConfigFailure, blocked_cases: list[_Case]) -> list[str]:
+    blocked_ids = ", ".join(c.scenario_id for c in blocked_cases)
+    return [f"- **Setup method:** `{failure.test_class}#{failure.method}` failed and blocked {blocked_ids}",
+            f"- **Exception:** `{failure.exception}`", "", "```", _trim(failure.message), "```"]
 
 
 # --- helpers -----------------------------------------------------------------------

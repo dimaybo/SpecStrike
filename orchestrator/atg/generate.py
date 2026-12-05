@@ -54,22 +54,20 @@ def generate(repo: SqliteRepository, project: Path, template: Path, system_promp
     git(project, "checkout", "-b", branch)
 
     report = GenerateReport(branch=branch)
-    core_files = sorted(p.relative_to(template) for p in template.rglob("*")
-                        if p.is_file() and "target" not in p.parts
-                        and not any(_is_template_only(parent) for parent in [p, *p.parents]))
+    core = core_files(template)
     for tag in tags:
         tag_endpoints = pending[tag]
         scenarios = {e.key: _scenarios_to_send(repo, e) for e in tag_endpoints}
         prompt = session_input(project, tag, tag_endpoints, scenarios,
                                [d for d in dependencies if d.endpoint_key in {e.key for e in tag_endpoints}])
         result = _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt,
-                          agent, build, core_files)
+                          agent, build, core)
         report.tags.append(result)
     return report
 
 
 def _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt, agent, build, core_files) -> TagResult:
-    core_before = _hashes(project, core_files)
+    core_before = file_hashes(project, core_files)
     session = agent.start(system_prompt, project)
     outcome = session.run(prompt)
     cost = outcome.cost_usd
@@ -80,7 +78,7 @@ def _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt
         git(project, "clean", "-fd")
         return TagResult(tag=tag, status="failed", reason=reason, cost_usd=cost)
 
-    if _hashes(project, core_files) != core_before:
+    if file_hashes(project, core_files) != core_before:
         return fail("the session changed read-only core files")
 
     built = build.compile(project)
@@ -90,7 +88,7 @@ def _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt
             "and end with the report.\n\n```\n" + built.output[-MAX_BUILD_OUTPUT:] + "\n```")
         cost += retry.cost_usd
         texts.append(retry.text)
-        if _hashes(project, core_files) != core_before:
+        if file_hashes(project, core_files) != core_before:
             return fail("the session changed read-only core files")
         built = build.compile(project)
         if not built.ok:
@@ -231,7 +229,15 @@ def git(project: Path, *args: str) -> str:
     return completed.stdout
 
 
-def _hashes(project: Path, files: list[Path]) -> dict[str, str]:
+def core_files(template: Path) -> list[Path]:
+    """The template's files, relative to it: read-only for every agent session."""
+    template = Path(template)
+    return sorted(p.relative_to(template) for p in template.rglob("*")
+                  if p.is_file() and "target" not in p.parts
+                  and not any(_is_template_only(parent) for parent in [p, *p.parents]))
+
+
+def file_hashes(project: Path, files: list[Path]) -> dict[str, str]:
     result = {}
     for relative in files:
         path = project / relative
