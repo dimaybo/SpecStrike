@@ -96,6 +96,7 @@ def parse_document(document: dict[str, Any]) -> ParsedSpec:
                 definition = _oas3_definition(operation, params)
             definition["security"] = _security(document, operation)
             definition["deprecated"] = bool(operation.get("deprecated", False))
+            definition.update(_documentation(document, operation))
             tags = operation.get("tags") or [None]
             endpoints.append((f"{method.upper()} {normalize_path(path)}", tags[0], path, definition))
 
@@ -119,7 +120,9 @@ def normalize_path(path: str) -> str:
     return normalized.rstrip("/") or "/"
 
 
-_DOCUMENTATION_KEYS = frozenset({"description", "summary", "title", "example", "examples", "externalDocs", "xml"})
+_DOCUMENTATION_KEYS = frozenset({"description", "summary", "title", "example", "examples", "externalDocs", "xml",
+                                 "response_descriptions", "security_scopes"})
+"""Left out of the hash: changing them changes no test. Scopes are hints for the permission matrix only."""
 # Keywords whose value maps names to schemas: its keys are data (property names), never documentation.
 _NAME_MAP_KEYS = frozenset({"properties", "patternProperties", "definitions", "$defs", "responses"})
 
@@ -216,6 +219,23 @@ def _parameter(param: dict, schema: dict) -> dict:
         "required": bool(param.get("required", param["in"] == "path")),
         "schema": schema,
     }
+
+
+def _documentation(document: dict, operation: dict) -> dict[str, Any]:
+    """Hints for the planning agent: what the operation and each response are for, and the scopes it needs."""
+    documentation: dict[str, Any] = {}
+    for key in ("summary", "description"):
+        if str(operation.get(key) or "").strip():
+            documentation[key] = str(operation[key]).strip()
+    descriptions = {str(code): str(response.get("description") or "").strip()
+                    for code, response in (operation.get("responses") or {}).items() if isinstance(response, dict)}
+    if any(descriptions.values()):
+        documentation["response_descriptions"] = {code: text for code, text in descriptions.items() if text}
+    requirements = operation.get("security", document.get("security", []))
+    scopes = sorted({scope for requirement in requirements for values in requirement.values() for scope in values or []})
+    if scopes:
+        documentation["security_scopes"] = scopes
+    return documentation
 
 
 def _security(document: dict, operation: dict) -> list[dict[str, str]]:

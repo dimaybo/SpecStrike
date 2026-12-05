@@ -79,6 +79,25 @@ CREATE TABLE IF NOT EXISTS notes (
     text       TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS agent_plans (
+    endpoint_key TEXT PRIMARY KEY,
+    hash         TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dependencies (
+    endpoint_key TEXT NOT NULL,
+    field        TEXT NOT NULL,
+    producer_key TEXT NOT NULL,
+    origin       TEXT NOT NULL,
+    PRIMARY KEY (endpoint_key, field, origin)
+);
+CREATE TABLE IF NOT EXISTS role_permissions (
+    role         TEXT NOT NULL,
+    endpoint_key TEXT NOT NULL,
+    allowed      INTEGER NOT NULL,
+    reason       TEXT NOT NULL,
+    confirmed    INTEGER NOT NULL,
+    PRIMARY KEY (role, endpoint_key)
+);
 CREATE TABLE IF NOT EXISTS diagnoses (
     run_id      INTEGER NOT NULL REFERENCES runs(id),
     scenario_id TEXT NOT NULL,
@@ -145,6 +164,26 @@ class RunRecord:
     started_at: str
     project: str
     git_commit: str | None
+
+
+@dataclass(frozen=True)
+class DependencyRecord:
+    endpoint_key: str
+    field: str
+    """The request field or parameter whose value another endpoint produces, e.g. `petId`."""
+    producer_key: str
+    origin: str
+    """`derived` by the naming rule, or `agent` when proposed during planning; agent rows win."""
+
+
+@dataclass(frozen=True)
+class PermissionRecord:
+    role: str
+    endpoint_key: str
+    allowed: bool
+    reason: str
+    confirmed: bool
+    """Proposed by the agent until a person confirms it in `atg plan --review`."""
 
 
 @dataclass(frozen=True)
@@ -255,6 +294,48 @@ class SqliteRepository:
             self._db.execute("UPDATE scenarios SET status = 'implemented', implemented_by = ? WHERE id = ?",
                              (test_ref, scenario_id))
 
+
+    # --- agent planning --------------------------------------------------
+
+    def agent_planned_hash(self, endpoint_key: str) -> str | None:
+        """The endpoint definition hash the planning agent last saw."""
+        row = self._db.execute("SELECT hash FROM agent_plans WHERE endpoint_key = ?", (endpoint_key,)).fetchone()
+        return row["hash"] if row else None
+
+    def set_agent_planned(self, endpoint_key: str, hash_: str) -> None:
+        with self._db:
+            self._db.execute("INSERT OR REPLACE INTO agent_plans VALUES (?, ?)", (endpoint_key, hash_))
+
+    def dependencies(self) -> list[DependencyRecord]:
+        """One producer per (endpoint, field): an agent row replaces the derived one."""
+        rows = self._db.execute(
+            "SELECT * FROM dependencies ORDER BY endpoint_key, field, origin = 'agent'").fetchall()
+        chosen = {(r["endpoint_key"], r["field"]): DependencyRecord(
+            r["endpoint_key"], r["field"], r["producer_key"], r["origin"]) for r in rows}
+        return list(chosen.values())
+
+    def replace_dependencies(self, origin: str, endpoint_keys: list[str],
+                             dependencies: list[tuple[str, str, str]]) -> None:
+        """Replace the `origin` rows of these endpoints with (endpoint, field, producer) triples."""
+        with self._db:
+            self._db.executemany("DELETE FROM dependencies WHERE origin = ? AND endpoint_key = ?",
+                                 [(origin, key) for key in endpoint_keys])
+            self._db.executemany("INSERT OR REPLACE INTO dependencies VALUES (?, ?, ?, ?)",
+                                 [(e, f, p, origin) for e, f, p in dependencies])
+
+    def permissions(self) -> list[PermissionRecord]:
+        rows = self._db.execute("SELECT * FROM role_permissions ORDER BY endpoint_key, role").fetchall()
+        return [PermissionRecord(r["role"], r["endpoint_key"], bool(r["allowed"]), r["reason"], bool(r["confirmed"]))
+                for r in rows]
+
+    def propose_permissions(self, endpoint_keys: list[str], proposals: list[tuple[str, str, bool, str]]) -> None:
+        """Replace the unconfirmed cells of these endpoints with (role, endpoint, allowed, reason);
+        confirmed cells stay as the person left them."""
+        with self._db:
+            self._db.executemany("DELETE FROM role_permissions WHERE confirmed = 0 AND endpoint_key = ?",
+                                 [(key,) for key in endpoint_keys])
+            self._db.executemany("INSERT OR IGNORE INTO role_permissions VALUES (?, ?, ?, ?, 0)",
+                                 [(r, e, int(a), reason) for r, e, a, reason in proposals])
 
     # --- runs ------------------------------------------------------------
 

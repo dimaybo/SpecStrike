@@ -113,7 +113,7 @@ async def _as_stream(prompt: str):
 def check_tool_use(project: Path, tool_name: str, tool_input: dict,
                    tools: tuple[str, ...] = None) -> tuple[bool, str]:
     """The agent may use `tools` (default: read and write inside the project and run Maven); nothing else."""
-    if tool_name not in (tools or AGENT_TOOLS):
+    if tool_name not in (AGENT_TOOLS if tools is None else tools):
         return False, f"{tool_name} is not available in test-writer sessions."
     if tool_name == "Bash":
         command = str(tool_input.get("command", "")).strip()
@@ -140,4 +140,16 @@ class ClaudeDiagnoser:
 
     def diagnose(self, project: Path, tag: str, prompt: str) -> tuple[str, float]:
         result = _ClaudeSession(self.settings, self.system_prompt, Path(project).resolve()).run(prompt)
+        return result.text, result.cost_usd
+
+
+class ClaudePlanner:
+    """Planning sessions without tools: everything the agent needs is in the prompt."""
+
+    def __init__(self, system_prompt: str, settings: AgentSettings | None = None) -> None:
+        self.system_prompt = system_prompt
+        self.settings = settings or AgentSettings(effort="low", max_turns=3, max_budget_usd=0.5, tools=())
+
+    def propose(self, prompt: str) -> tuple[str, float]:
+        result = _ClaudeSession(self.settings, self.system_prompt, Path.cwd().resolve()).run(prompt)
         return result.text, result.cost_usd

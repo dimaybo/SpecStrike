@@ -121,6 +121,17 @@ def default_base_url(document: dict[str, Any], source: str) -> str | None:
     return url.rstrip("/")
 
 
+def project_roles(project: Path) -> list[str]:
+    """Role names from the project's credentials files, in the order first written."""
+    roles: list[str] = []
+    for path in sorted((Path(project) / RESOURCES).glob("credentials-*.properties")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"\s*role\.([^.=\s]+)\.", line)
+            if match and match.group(1) not in roles:
+                roles.append(match.group(1))
+    return roles
+
+
 # --- the wizard --------------------------------------------------------------------
 
 def init(prompter: Prompter, repo: SqliteRepository, template: Path, prober: Prober,
@@ -152,8 +163,9 @@ def init(prompter: Prompter, repo: SqliteRepository, template: Path, prober: Pro
     repo.set_setting("spec", source)
     sync(source, repo)
     report = plan(repo)
-    prompter.say(f"Planned {len(report.added)} scenarios for {len(report.planned_endpoints)} endpoints. "
-                 f"Next: atg generate (one tag at a time: atg generate --tag {tags[0] if tags else '<tag>'})")
+    prompter.say(f"Planned {len(report.added)} spec-derived scenarios for {len(report.planned_endpoints)} endpoints. "
+                 "Next: atg plan (the agent adds scenarios, dependencies and role permissions), "
+                 f"then atg generate (one tag at a time: atg generate --tag {tags[0] if tags else '<tag>'})")
 
 
 def _environment(prompter: Prompter, prober: Prober, project: Path, document: dict,

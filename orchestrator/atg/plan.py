@@ -4,8 +4,12 @@ Planned scenarios are the coverage denominator: `report` measures implemented / 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from typing import Any, Protocol
+
+from atg.plan_agent import (PlanReportError, Proposals, planning_input, read_proposals,
+                            request_fields)
 
 CONSTRAINT_KEYWORDS = ("enum", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
                        "minLength", "maxLength", "pattern")
@@ -108,9 +112,57 @@ def _constraints(schema: dict) -> bool:
     return any(k in schema for k in CONSTRAINT_KEYWORDS) or any(k in items for k in CONSTRAINT_KEYWORDS)
 
 
+# --- dependencies ----------------------------------------------------------------
+
+_ID_FIELD = re.compile(r"^([A-Za-z][A-Za-z0-9]*?)Id$")
+
+
+def find_dependencies(endpoints: list) -> list[tuple[str, str, str]]:
+    """(endpoint, field, producer): a field `<x>Id` depends on the POST endpoint whose last static
+    path segment is `<x>` or `<x>s`."""
+    producers: dict[str, str] = {}
+    for endpoint in endpoints:
+        method, path = endpoint.key.split(" ", 1)
+        segments = [s for s in path.split("/") if s and s != "{}"]
+        if method == "POST" and segments and path.endswith(segments[-1]):
+            producers.setdefault(segments[-1].lower(), endpoint.key)
+
+    dependencies = []
+    for endpoint in endpoints:
+        for name in sorted(request_fields(endpoint)):
+            match = _ID_FIELD.match(name)
+            if not match:
+                continue
+            stem = match.group(1).lower()
+            producer = producers.get(stem) or producers.get(stem + "s")
+            if producer and producer != endpoint.key:
+                dependencies.append((endpoint.key, name, producer))
+    return dependencies
+
+
 # --- plan(repo) ----------------------------------------------------------------
 
 PLANNED_ENDPOINT_STATUSES = ("new", "stale")
+
+
+class Planner(Protocol):
+    def propose(self, prompt: str) -> tuple[str, float]:
+        """Return the planning session's answer and its cost in USD."""
+        ...
+
+
+@dataclass
+class AgentPlanResult:
+    tag: str
+    endpoints: list[str]
+    added: list[str] = field(default_factory=list)
+    retired: list[str] = field(default_factory=list)
+    dependencies: int = 0
+    permissions: int = 0
+    rejected: list[str] = field(default_factory=list)
+    error: str = ""
+    """Set when the session's answer could not be read; its endpoints are planned again next time."""
+    cost_usd: float = 0.0
 
 
 @dataclass
@@ -119,32 +171,95 @@ class PlanReport:
     added: list[str]
     """IDs of scenarios planned for the first time (or brought back after being retired)."""
     retired: list[str]
-    """IDs of derived scenarios the current spec no longer supports."""
+    """IDs of scenarios the current spec, or the planning agent, no longer supports."""
+    agent: list[AgentPlanResult] = field(default_factory=list)
+
+    @property
+    def cost_usd(self) -> float:
+        return sum(result.cost_usd for result in self.agent)
 
 
-def plan(repo) -> PlanReport:
+def plan(repo, planner: Planner | None = None, roles: list[str] | None = None) -> PlanReport:
+    """Derive scenarios for new and stale endpoints; with a planner, the agent then adds scenarios,
+    dependencies and role permissions for endpoints it has not seen in their current form."""
     report = PlanReport(planned_endpoints=[], added=[], retired=[])
-    for endpoint in repo.endpoints():
+    endpoints = repo.endpoints()
+    for endpoint in endpoints:
         if endpoint.status not in PLANNED_ENDPOINT_STATUSES:
             continue
         report.planned_endpoints.append(endpoint.key)
-        existing = {(s.type, s.target): s for s in repo.scenarios(endpoint.key)}
         drafts = derive_scenarios(endpoint)
-        for draft in drafts:
-            current = existing.get((draft.type, draft.target))
-            if current is None:
-                report.added.append(repo.add_scenario(
-                    endpoint.key, draft.type, draft.target, draft.expected_status,
-                    draft.assumed, draft.intent, origin="derived"))
-                continue
-            status = "planned" if current.status == "retired" else current.status
-            if current.status == "retired":
-                report.added.append(current.id)
-            repo.update_scenario(current.id, draft.expected_status, draft.assumed, draft.intent, status)
-        derived_now = {(d.type, d.target) for d in drafts}
-        for identity, scenario in existing.items():
-            if scenario.origin == "derived" and scenario.status != "retired" and identity not in derived_now:
-                repo.update_scenario(scenario.id, scenario.expected_status, scenario.assumed,
-                                     scenario.intent, "retired")
-                report.retired.append(scenario.id)
+        _apply(repo, endpoint.key, "derived",
+               [(d.type, d.target, d.expected_status, d.assumed, d.intent) for d in drafts], report.added, report.retired)
+
+    live = [e for e in endpoints if e.status != "removed"]
+    repo.replace_dependencies("derived", [e.key for e in endpoints], find_dependencies(live))
+
+    if planner is not None:
+        for tag, group in _unplanned_by_tag(repo, endpoints).items():
+            result = _plan_tag(repo, planner, tag, group, live, roles or [])
+            report.agent.append(result)
+            report.added += result.added
+            report.retired += result.retired
     return report
+
+
+def _apply(repo, endpoint_key: str, origin: str, wanted: list[tuple[str, str, int, bool, str]],
+           added: list[str], retired: list[str]) -> None:
+    """Make the endpoint's `origin` scenarios match `wanted` (type, target, status, assumed, intent):
+    matching ones keep their ID, missing ones are added, the rest are retired."""
+    existing = {(s.type, s.target): s for s in repo.scenarios(endpoint_key) if s.origin == origin}
+    for type_, target, status, assumed, intent in wanted:
+        current = existing.get((type_, target))
+        if current is None:
+            added.append(repo.add_scenario(endpoint_key, type_, target, status, assumed, intent, origin=origin))
+            continue
+        if current.status == "retired":
+            added.append(current.id)
+        repo.update_scenario(current.id, status, assumed, intent,
+                             "planned" if current.status == "retired" else current.status)
+    wanted_now = {(type_, target) for type_, target, *_ in wanted}
+    for identity, scenario in existing.items():
+        if scenario.status != "retired" and identity not in wanted_now:
+            repo.update_scenario(scenario.id, scenario.expected_status, scenario.assumed, scenario.intent, "retired")
+            retired.append(scenario.id)
+
+
+def _unplanned_by_tag(repo, endpoints: list) -> dict[str, list]:
+    """Planned endpoints whose current definition the agent has not planned yet."""
+    groups: dict[str, list] = {}
+    for endpoint in endpoints:
+        if endpoint.status in PLANNED_ENDPOINT_STATUSES and repo.agent_planned_hash(endpoint.key) != endpoint.hash:
+            groups.setdefault(endpoint.tag, []).append(endpoint)
+    return groups
+
+
+def _plan_tag(repo, planner: Planner, tag: str, group: list, live: list, roles: list[str]) -> AgentPlanResult:
+    keys = [e.key for e in group]
+    result = AgentPlanResult(tag=tag, endpoints=keys)
+    prompt = planning_input(tag, group, live, repo.scenarios(), repo.dependencies(), roles)
+    text, result.cost_usd = planner.propose(prompt)
+    try:
+        proposals: Proposals = read_proposals(text, group, live, roles)
+    except PlanReportError as error:
+        result.error = str(error)
+        return result
+
+    for endpoint in group:
+        wanted = [(p.type, p.target, p.expected_status, p.assumed, _with_status(p.intent, p.expected_status, p.assumed))
+                  for p in proposals.scenarios if p.endpoint_key == endpoint.key]
+        _apply(repo, endpoint.key, "agent", wanted, result.added, result.retired)
+    repo.replace_dependencies("agent", keys, proposals.dependencies)
+    repo.propose_permissions(keys, [(p.role, p.endpoint_key, p.allowed, p.reason) for p in proposals.permissions])
+    for endpoint in group:
+        repo.set_agent_planned(endpoint.key, endpoint.hash)
+    result.dependencies, result.permissions = len(proposals.dependencies), len(proposals.permissions)
+    result.rejected = proposals.rejected
+    return result
+
+
+def _with_status(intent: str, status: int, assumed: bool) -> str:
+    """Intents end in `-> <status>`, as the derived ones do."""
+    intent = intent.strip()
+    intent = intent if re.search(rf"->\s*{status}$", intent) else f"{intent} -> {status}"
+    return intent + (" (status assumed: not documented)" if assumed else "")

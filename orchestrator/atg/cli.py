@@ -5,10 +5,10 @@ import argparse
 import sys
 from pathlib import Path
 
-from atg.agent import READ_ONLY_TOOLS, AgentSettings, ClaudeAgent, ClaudeDiagnoser
+from atg.agent import READ_ONLY_TOOLS, AgentSettings, ClaudeAgent, ClaudeDiagnoser, ClaudePlanner
 from atg.build import MavenBuild, MavenRunner, TestRunError
 from atg.generate import GenerateReport, generate
-from atg.init import ConsolePrompter, HttpProber, InitError, init
+from atg.init import ConsolePrompter, HttpProber, InitError, init, project_roles
 from atg.plan import PlanReport, plan
 from atg.report import Report, build_report, render_markdown
 from atg.run import RunReport, run
@@ -30,7 +30,14 @@ def main(argv: list[str] | None = None) -> int:
     init_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
     sync_parser = commands.add_parser("sync", help="Parse the spec and mark endpoints new, stale or removed")
     sync_parser.add_argument("source", help="Spec URL or file (Swagger 2.0 / OpenAPI 3.x, JSON or YAML)")
-    commands.add_parser("plan", help="Derive test scenarios for new and stale endpoints")
+    plan_parser = commands.add_parser(
+        "plan", help="Derive test scenarios for new and stale endpoints; the agent adds scenarios, "
+                     "dependencies and role permissions")
+    plan_parser.add_argument("--no-agent", action="store_true", help="Only the scenarios derived from the spec")
+    plan_parser.add_argument("--instructions", default=str(REPO_ROOT / "agent" / "plan-writer.md"))
+    plan_parser.add_argument("--model", default=AgentSettings.model)
+    plan_parser.add_argument("--effort", default="low")
+    plan_parser.add_argument("--max-budget-usd", type=float, default=0.5, help="Spending limit per tag session")
     generate_parser = commands.add_parser("generate", help="Write tests for planned scenarios, one agent session per tag")
     generate_parser.add_argument("--project", help="Generated Maven project (default: the one from atg init)")
     generate_parser.add_argument("--tag", action="append", dest="tags", help="Only this tag (repeatable)")
@@ -65,7 +72,16 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "sync":
             print_sync_report(sync(args.source, repo))
         elif args.command == "plan":
-            print_plan_report(plan(repo), repo)
+            planner = None
+            if not args.no_agent:
+                settings = AgentSettings(model=args.model, effort=args.effort, max_turns=3,
+                                         max_budget_usd=args.max_budget_usd, tools=())
+                planner = ClaudePlanner(Path(args.instructions).read_text(encoding="utf-8"), settings)
+            project = repo.setting("project")
+            report = plan(repo, planner, project_roles(Path(project)) if project else [])
+            print_plan_report(report, repo)
+            if any(result.error for result in report.agent):
+                return 1
         elif args.command == "generate":
             settings = AgentSettings(model=args.model, effort=args.effort, max_turns=args.max_turns,
                                      max_budget_usd=args.max_budget_usd)
@@ -126,7 +142,21 @@ def print_plan_report(report: PlanReport, repo: SqliteRepository) -> None:
         print(key)
         for scenario in repo.scenarios(key):
             if scenario.status != "retired":
-                print(f"  {scenario.id:<8} {scenario.type:<15} {scenario.intent}")
+                origin = " (agent)" if scenario.origin == "agent" else ""
+                print(f"  {scenario.id:<8} {scenario.type:<15} {scenario.intent}{origin}")
+    for result in report.agent:
+        if result.error:
+            print(f"{result.tag}: planning failed ({result.error}); its endpoints are planned again next time")
+            continue
+        print(f"{result.tag}: agent added {len(result.added)} scenarios, retired {len(result.retired)}, "
+              f"proposed {result.dependencies} dependencies and {result.permissions} permissions")
+        for line in result.rejected:
+            print(f"  rejected: {line}")
+    proposed = [p for p in repo.permissions() if not p.confirmed]
+    if proposed:
+        print(f"{len(proposed)} role permissions await review: atg plan --review")
+    if report.agent:
+        print(f"planning cost ${report.cost_usd:.2f}")
 
 
 def print_generate_report(report: GenerateReport) -> None:

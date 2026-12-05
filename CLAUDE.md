@@ -7,6 +7,7 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 | Path | What |
 | --- | --- |
 | `template/` | Maven project copied into every generated suite. Its core files are read-only for the agent; changes here change every future suite. Its own core tests (`src/test/java/api/core`, `core-suite.xml`) stay out of copies; run them from `template/` with `mvn test -Dsuite=src/test/resources/testng/core-suite.xml` |
+| `agent/plan-writer.md` | System prompt for the per-tag planning sessions (no tools; extra scenarios, dependencies, role permissions) |
 | `agent/test-writer.md` | System prompt for the per-tag code-writing sessions |
 | `agent/failure-diagnoser.md` | System prompt for the read-only per-tag failure diagnosis sessions |
 | `orchestrator/` | Python CLI `atg` (`init`, `sync`, `plan`, `generate`, `run`, `report`, `all`); `atg/spec.py` parser, `atg/repository.py` SQLite, one module per command. Setup: `python -m venv .venv` then `.venv/Scripts/python -m pip install -e ".[dev]"`; tests: `.venv/Scripts/python -m pytest` |
@@ -24,7 +25,7 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 1. Template + test-writer instructions — done
 2. Spike: generate Petstore's `pet` tag by hand with `agent/test-writer.md`, judge the output, tune the instructions — done (`spikes/`, gitignored; run 2 = 0 test bugs, all failures are Petstore diverging from its spec)
 3. `sync` — done (tests at two seams: `load_spec` and `sync(source, repo)`)
-4. `plan` — spec-derived scenarios done; agent additions, dependency map and role matrix next
+4. `plan` — spec-derived scenarios, agent additions, dependency map and proposed role matrix done (`atg/plan_agent.py`; the agent only sees endpoints whose hash it hasn't planned); `--review` (edit/prune, confirm permissions, 403 scenarios from confirmed cells) next
 5. `generate` — done (fake agent/build tests; real adapters: `atg/agent.py`, `atg/build.py`)
 6. `run` — diagnosis only (fakes for Maven and agent; `agent/failure-diagnoser.md`); fixing test bugs and flaky tests next
 7. `report` — done (Markdown; `build_report` + `render_markdown`)
