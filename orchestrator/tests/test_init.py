@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from atg.init import AuthScheme, ProbeResult, default_base_url, detect_auth, init
+from atg.init import AuthScheme, LoginResult, ProbeResult, default_base_url, detect_auth, init
 from atg.repository import SqliteRepository
 from atg.spec import read_document
 
@@ -25,8 +25,8 @@ def test_detects_declared_schemes_and_which_are_supported():
     ]
 
 
-def test_bearer_waits_for_its_own_slice_and_no_security_means_no_schemes():
-    assert detect_auth(read_document(SHOP)) == [AuthScheme("bearerAuth", "bearer", supported=False)]
+def test_bearer_is_supported_and_no_security_means_no_schemes():
+    assert detect_auth(read_document(SHOP)) == [AuthScheme("bearerAuth", "bearer", supported=True)]
     assert detect_auth(read_document(CRM)) == []
 
 
@@ -88,12 +88,18 @@ class FakePrompter:
 
 
 class FakeProber:
-    def __init__(self, with_credentials=200, without=401):
-        self.calls, self.statuses = [], [with_credentials, without]
+    """Answers probes with the queued statuses, and logins with `login_body`."""
+
+    def __init__(self, *statuses, login_body='{"accessToken": "t1"}'):
+        self.calls, self.statuses, self.logins, self.login_body = [], list(statuses) or [200, 401], [], login_body
 
     def probe(self, url, headers, query):
         self.calls.append((url, headers, query))
         return ProbeResult(status=self.statuses[len(self.calls) - 1])
+
+    def login(self, url, method, body, fields):
+        self.logins.append((url, method, body, fields))
+        return LoginResult(status=200, body=self.login_body)
 
 
 @pytest.fixture(autouse=True)
@@ -182,18 +188,24 @@ def test_basic_auth_asks_username_and_password_per_role(repo, tmp_path, template
 
 
 def test_only_unsupported_schemes_configure_no_auth_and_say_why(repo, tmp_path, template):
-    project = tmp_path / "shop-tests"
-    prompter = FakePrompter(spec=str(SHOP), project=str(project), base_url="https://shop.example.com")
+    spec = tmp_path / "oauth.json"
+    spec.write_text(json.dumps({
+        "openapi": "3.0.3", "info": {"title": "OAuth API", "version": "1"},
+        "components": {"securitySchemes": {"oauth": {"type": "oauth2", "flows": {}}}},
+        "paths": {"/me": {"get": {"security": [{"oauth": []}], "responses": {"200": {"description": "ok"}}}}}}),
+        encoding="utf-8")
+    project = tmp_path / "oauth-tests"
+    prompter = FakePrompter(spec=str(spec), project=str(project), base_url="https://oauth.example.com")
 
     init(prompter, repo, template, FakeProber())
 
     assert properties(project / "src/test/resources/qa.properties")["auth.type"] == "none"
-    assert any("bearer" in line and "not supported yet" in line for line in prompter.said)
+    assert any("oauth2" in line and "not supported yet" in line for line in prompter.said)
     assert "roles" not in prompter.asked
 
 
 def test_credential_check_probes_a_secured_get_with_and_without_the_key(repo, tmp_path, template):
-    prober = FakeProber(with_credentials=200, without=200)
+    prober = FakeProber(200, 200)
     prompter = FakePrompter(spec=str(PETSTORE), project=str(tmp_path / "p"), **{"key.user": "special-key"})
 
     init(prompter, repo, template, prober)
@@ -221,3 +233,87 @@ def test_new_environment_on_an_existing_project_asks_only_environment_questions(
     assert properties(resources / "qa.properties")["auth.type"] == "none"
     assert repo.setting("env") == "qa"
     assert git_log(project)[0] == "Configure staging environment"
+
+
+# --- bearer tokens ---------------------------------------------------------------
+
+BEARER_SPEC = {
+    "openapi": "3.0.3", "info": {"title": "Bearer API", "version": "1"},
+    "servers": [{"url": "https://bearer.example.com"}],
+    "components": {"securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"}}},
+    "paths": {
+        "/auth/login": {"post": {
+            "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                "type": "object", "properties": {"username": {"type": "string"}, "password": {"type": "string"}}}}}},
+            "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {
+                "type": "object", "properties": {"accessToken": {"type": "string"}}}}}}}}},
+        "/me": {"get": {"security": [{"bearerAuth": []}], "responses": {"200": {"description": "ok"}}}},
+    },
+}
+
+
+@pytest.fixture
+def bearer_spec(tmp_path):
+    spec = tmp_path / "bearer.json"
+    spec.write_text(json.dumps(BEARER_SPEC), encoding="utf-8")
+    return spec
+
+
+def bearer_answers(spec, tmp_path, **extra):
+    return FakePrompter(spec=str(spec), project=str(tmp_path / "bearer-tests"),
+                        **{"username.user": "alice", "password.user": "s3cret"}, **extra)
+
+
+def test_token_reused_on_a_second_call_configures_a_reusable_login(repo, tmp_path, template, bearer_spec):
+    prober = FakeProber(200, 200, 401)
+    prompter = bearer_answers(bearer_spec, tmp_path)
+
+    init(prompter, repo, template, prober)
+
+    assert prober.logins == [("https://bearer.example.com/auth/login", "POST", "json",
+                              {"username": "alice", "password": "s3cret"})]
+    me = "https://bearer.example.com/me"
+    assert prober.calls == [(me, {"Authorization": "Bearer t1"}, {}), (me, {"Authorization": "Bearer t1"}, {}),
+                            (me, {}, {})]
+    resources = tmp_path / "bearer-tests/src/test/resources"
+    assert properties(resources / "qa.properties") == {
+        "base.url": "https://bearer.example.com", "auth.type": "bearer", "auth.default.role": "user",
+        "auth.token.mode": "reusable", "auth.token.method": "POST", "auth.token.path": "/auth/login",
+        "auth.token.body": "json", "auth.token.username.field": "username",
+        "auth.token.password.field": "password", "auth.token.field": "accessToken"}
+    assert properties(resources / "credentials-qa.properties") == {
+        "role.user.username": "alice", "role.user.password": "s3cret"}
+    assert any("reusable" in line and "auth is enforced" in line for line in prompter.said)
+
+
+def test_token_rejected_on_its_second_use_configures_a_login_per_call(repo, tmp_path, template, bearer_spec):
+    init(bearer_answers(bearer_spec, tmp_path), repo, template, FakeProber(200, 401, 401))
+
+    qa = properties(tmp_path / "bearer-tests/src/test/resources/qa.properties")
+    assert qa["auth.token.mode"] == "per-call"
+
+
+def test_without_the_check_the_login_is_assumed_reusable(repo, tmp_path, template, bearer_spec):
+    prober = FakeProber()
+
+    init(bearer_answers(bearer_spec, tmp_path, verify=False), repo, template, prober)
+
+    assert prober.logins == [] and prober.calls == []
+    qa = properties(tmp_path / "bearer-tests/src/test/resources/qa.properties")
+    assert qa["auth.token.mode"] == "reusable"
+
+
+def test_rejecting_the_detected_login_falls_back_to_fixed_tokens_per_role(repo, tmp_path, template, bearer_spec):
+    prompter = FakePrompter(spec=str(bearer_spec), project=str(tmp_path / "bearer-tests"), login_endpoint=False,
+                            **{"token.user": "long-lived-token"})
+    prober = FakeProber(200, 401)
+
+    init(prompter, repo, template, prober)
+
+    resources = tmp_path / "bearer-tests/src/test/resources"
+    qa = properties(resources / "qa.properties")
+    assert qa["auth.token.mode"] == "static" and "auth.token.path" not in qa
+    assert properties(resources / "credentials-qa.properties") == {"role.user.token": "long-lived-token"}
+    assert prober.logins == []
+    assert prober.calls[0][1] == {"Authorization": "Bearer long-lived-token"}
+    assert "username.user" not in prompter.asked

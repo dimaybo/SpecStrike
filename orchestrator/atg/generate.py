@@ -62,7 +62,9 @@ def generate(repo: SqliteRepository, project: Path, template: Path, system_promp
     git(project, "checkout", "-b", branch)
 
     report = GenerateReport(branch=branch)
-    core_files = sorted(p.relative_to(template) for p in template.rglob("*") if p.is_file() and "target" not in p.parts)
+    core_files = sorted(p.relative_to(template) for p in template.rglob("*")
+                        if p.is_file() and "target" not in p.parts
+                        and not any(_is_template_only(parent) for parent in [p, *p.parents]))
     for tag in tags:
         tag_endpoints = pending[tag]
         scenarios = {e.key: _scenarios_to_send(repo, e) for e in tag_endpoints}
@@ -240,10 +242,23 @@ def create_project(project: Path, template: Path) -> None:
     """Copy the template into a new git repository; an existing project is left as it is."""
     if project.exists():
         return
-    shutil.copytree(template, project, ignore=shutil.ignore_patterns("target"))
+    shutil.copytree(template, project, ignore=_template_only)
     git(project, "init", "-q")
     git(project, "add", "-A")
     git(project, "commit", "-q", "-m", "Create project from atg template")
+
+
+TEMPLATE_ONLY = ("target", "src/test/java/api/core", "src/test/resources/testng/core-suite.xml")
+"""Template paths that stay in the template: build output and the template's own core tests."""
+
+
+def _template_only(directory: str, names: list[str]) -> set[str]:
+    return {name for name in names if _is_template_only(Path(directory) / name)}
+
+
+def _is_template_only(path: Path) -> bool:
+    posix = path.as_posix()
+    return path.name == "target" or any(posix.endswith("/" + entry) for entry in TEMPLATE_ONLY[1:])
 
 
 def git(project: Path, *args: str) -> str:

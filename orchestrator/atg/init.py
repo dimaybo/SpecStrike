@@ -3,15 +3,17 @@ from __future__ import annotations
 
 import base64
 import getpass
+import json
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
 from atg.generate import create_project, git
+from atg.login import LoginEndpoint, find_login_endpoints
 from atg.plan import plan
 from atg.repository import SqliteRepository
 from atg.spec import parse_document, read_document
@@ -41,6 +43,14 @@ class ProbeResult:
     error: str = ""
 
 
+@dataclass(frozen=True)
+class LoginResult:
+    status: int | None
+    body: str = ""
+    headers: dict[str, str] = field(default_factory=dict)
+    error: str = ""
+
+
 class Prompter(Protocol):
     def ask(self, key: str, question: str, default: str | None = None) -> str: ...
 
@@ -54,6 +64,10 @@ class Prompter(Protocol):
 class Prober(Protocol):
     def probe(self, url: str, headers: dict[str, str], query: dict[str, str]) -> ProbeResult: ...
 
+    def login(self, url: str, method: str, body: str, fields: dict[str, str]) -> LoginResult:
+        """Send credentials as `body` (`json`, `form` or `query`)."""
+        ...
+
 
 @dataclass
 class _Auth:
@@ -61,6 +75,9 @@ class _Auth:
     roles: dict[str, dict[str, str]]
     """Role -> credential properties without the `role.<name>.` prefix."""
     default_role: str | None
+    login: LoginEndpoint | None = None
+    mode: str | None = None
+    """Bearer only: `reusable` or `per-call` (from a login endpoint), or `static` (fixed tokens)."""
 
 
 # --- what the spec says -----------------------------------------------------------
@@ -77,7 +94,7 @@ def detect_auth(document: dict[str, Any]) -> list[AuthScheme]:
             schemes.append(AuthScheme(name, kind, location in SUPPORTED_API_KEY_LOCATIONS,
                                       scheme.get("name"), location))
         else:
-            schemes.append(AuthScheme(name, kind, kind == "basic"))
+            schemes.append(AuthScheme(name, kind, kind in ("basic", "bearer")))
     return schemes
 
 
@@ -142,7 +159,9 @@ def init(prompter: Prompter, repo: SqliteRepository, template: Path, prober: Pro
 def _environment(prompter: Prompter, prober: Prober, project: Path, document: dict,
                  source: str, env: str) -> None:
     base_url = prompter.ask("base_url", f"Base URL of the {env} environment", default_base_url(document, source))
-    auth = _ask_auth(prompter, detect_auth(document))
+    auth = _ask_auth(prompter, detect_auth(document), document)
+    if auth.scheme is not None and prompter.confirm("verify", "Check the credentials with read-only requests?"):
+        _verify(prompter, prober, document, base_url, auth)
     resources = project / RESOURCES
     resources.mkdir(parents=True, exist_ok=True)
     (resources / f"{env}.properties").write_text(_config(base_url, auth), encoding="utf-8")
@@ -150,11 +169,8 @@ def _environment(prompter: Prompter, prober: Prober, project: Path, document: di
     git(project, "add", "-A")
     git(project, "commit", "-q", "--allow-empty", "-m", f"Configure {env} environment")
 
-    if auth.scheme is not None and prompter.confirm("verify", "Check the credentials with one read-only request?"):
-        _verify(prompter, prober, document, base_url, auth)
 
-
-def _ask_auth(prompter: Prompter, schemes: list[AuthScheme]) -> _Auth:
+def _ask_auth(prompter: Prompter, schemes: list[AuthScheme], document: dict) -> _Auth:
     for scheme in schemes:
         if not scheme.supported:
             prompter.say(f"{scheme.name} ({scheme.type}) auth is not supported yet; "
@@ -170,10 +186,16 @@ def _ask_auth(prompter: Prompter, schemes: list[AuthScheme]) -> _Auth:
         chosen = prompter.ask("auth_scheme", f"Which scheme ({', '.join(names)})?", names[0])
         scheme = next((s for s in supported if s.name == chosen), supported[0])
 
+    login, mode = None, None
+    if scheme.type == "bearer":
+        login, mode = _ask_token_source(prompter, document)
+
     roles = [r.strip() for r in prompter.ask("roles", "Role names, comma separated", "user").split(",") if r.strip()]
     credentials: dict[str, dict[str, str]] = {}
     for role in roles:
-        if scheme.type == "apiKey":
+        if mode == "static":
+            credentials[role] = {"token": prompter.secret(f"token.{role}", f"Bearer token of role '{role}'")}
+        elif scheme.type == "apiKey":
             credentials[role] = {"apikey": prompter.secret(f"key.{role}", f"API key of role '{role}'")}
         else:
             credentials[role] = {"username": prompter.ask(f"username.{role}", f"Username of role '{role}'"),
@@ -181,7 +203,20 @@ def _ask_auth(prompter: Prompter, schemes: list[AuthScheme]) -> _Auth:
     default_role = roles[0]
     if len(roles) > 1:
         default_role = prompter.ask("default_role", "Role for tests that don't name one", roles[0])
-    return _Auth(scheme, credentials, default_role)
+    return _Auth(scheme, credentials, default_role, login, mode)
+
+
+def _ask_token_source(prompter: Prompter, document: dict) -> tuple[LoginEndpoint | None, str]:
+    candidates = find_login_endpoints(document)
+    if not candidates:
+        prompter.say("No login endpoint found in the spec; tests will use a fixed token per role.")
+        return None, "static"
+    login = candidates[0]
+    token = f"field '{login.token_field}'" if login.token_field else "the whole body"
+    if prompter.confirm("login_endpoint", f"Get tokens from {login.method} {login.path} "
+                        f"({login.body} {login.username_field}/{login.password_field}, token in {token})?"):
+        return login, "reusable"
+    return None, "static"
 
 
 def _config(base_url: str, auth: _Auth) -> str:
@@ -192,6 +227,13 @@ def _config(base_url: str, auth: _Auth) -> str:
         lines += [f"auth.type={auth.scheme.type}", f"auth.default.role={auth.default_role}"]
         if auth.scheme.type == "apiKey":
             lines += [f"auth.apikey.name={auth.scheme.param_name}", f"auth.apikey.in={auth.scheme.location}"]
+        if auth.scheme.type == "bearer":
+            lines.append(f"auth.token.mode={auth.mode}")
+        if auth.login is not None:
+            login = auth.login
+            lines += [f"auth.token.method={login.method}", f"auth.token.path={login.path}",
+                      f"auth.token.body={login.body}", f"auth.token.username.field={login.username_field}",
+                      f"auth.token.password.field={login.password_field}", f"auth.token.field={login.token_field}"]
     return "\n".join(lines) + "\n"
 
 
@@ -207,12 +249,32 @@ def _verify(prompter: Prompter, prober: Prober, document: dict, base_url: str, a
     if path is None:
         prompter.say("No secured GET without required parameters to check the credentials with; skipped.")
         return
-    headers, query = _credential_params(auth.scheme, auth.roles[auth.default_role])
+    credentials = auth.roles[auth.default_role]
     url = base_url + path
-    with_credentials = prober.probe(url, headers, query)
+    if auth.login is None:
+        headers, query = _credential_params(auth.scheme, credentials)
+        with_credentials = prober.probe(url, headers, query)
+        without = prober.probe(url, {}, {})
+        prompter.say(f"GET {path}: {_status(with_credentials)} with credentials, {_status(without)} without; "
+                     + _verdict(with_credentials.status, without.status))
+        return
+
+    login = auth.login
+    result = prober.login(base_url + login.path, login.method, login.body,
+                          {login.username_field: credentials["username"],
+                           login.password_field: credentials["password"]})
+    token = extract_token(result, login.token_field)
+    if not token:
+        prompter.say(f"{login.method} {login.path}: {_status(result)}, no token in the response; "
+                     "check the credentials and auth.token.* in the config. Assuming reusable tokens.")
+        return
+    headers = {"Authorization": f"Bearer {token}"}
+    first, second = prober.probe(url, headers, {}), prober.probe(url, headers, {})
     without = prober.probe(url, {}, {})
-    prompter.say(f"GET {path}: {_status(with_credentials)} with credentials, {_status(without)} without; "
-                 + _verdict(with_credentials.status, without.status))
+    if first.status is not None and 200 <= first.status < 300 and second.status in (401, 403):
+        auth.mode = "per-call"
+    prompter.say(f"GET {path}: {_status(first)} then {_status(second)} with one token, {_status(without)} without; "
+                 + _verdict(first.status, without.status) + f" Tokens are {auth.mode}.")
 
 
 def _verdict(with_credentials: int | None, without: int | None) -> str:
@@ -247,7 +309,27 @@ def _probe_path(document: dict, scheme: AuthScheme) -> str | None:
     return None
 
 
+def extract_token(result: LoginResult, token_field: str) -> str | None:
+    """The token from a login response: a dotted JSON path, `header:<Name>`, or "" for the whole body."""
+    if result.status is None or not 200 <= result.status < 300:
+        return None
+    if token_field.startswith("header:"):
+        wanted = token_field.removeprefix("header:").lower()
+        return next((v for k, v in result.headers.items() if k.lower() == wanted), None)
+    if not token_field:
+        return result.body.strip().strip('"') or None
+    try:
+        value: Any = json.loads(result.body)
+    except ValueError:
+        return None
+    for part in token_field.split("."):
+        value = value.get(part) if isinstance(value, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
 def _credential_params(scheme: AuthScheme, credentials: dict[str, str]) -> tuple[dict, dict]:
+    if "token" in credentials:
+        return {"Authorization": f"Bearer {credentials['token']}"}, {}
     if scheme.type == "apiKey":
         param = {scheme.param_name: credentials["apikey"]}
         return (param, {}) if scheme.location == "header" else ({}, param)
@@ -293,3 +375,22 @@ class HttpProber:
             return ProbeResult(status=error.code)
         except (urllib.error.URLError, OSError) as error:
             return ProbeResult(status=None, error=str(getattr(error, "reason", error)))
+
+    def login(self, url: str, method: str, body: str, fields: dict[str, str]) -> LoginResult:
+        data, headers = None, {"Accept": "application/json"}
+        if body == "query":
+            url += ("&" if "?" in url else "?") + urllib.parse.urlencode(fields)
+        elif body == "form":
+            data = urllib.parse.urlencode(fields).encode()
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        else:
+            data = json.dumps(fields).encode()
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return LoginResult(response.status, response.read().decode("utf-8", "replace"), dict(response.headers))
+        except urllib.error.HTTPError as error:
+            return LoginResult(error.code, error.read().decode("utf-8", "replace"), dict(error.headers))
+        except (urllib.error.URLError, OSError) as error:
+            return LoginResult(None, error=str(getattr(error, "reason", error)))

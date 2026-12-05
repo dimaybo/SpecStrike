@@ -240,3 +240,19 @@ def test_agent_notes_are_stored_and_replaced_by_the_tags_next_session(repo, tmp_
     run_generate(repo, tmp_path, template, FakeAgent())
 
     assert [(n.tag, n.kind) for n in repo.notes()] == [("customers", "spec-doubt")]
+
+
+def test_template_core_tests_are_not_copied_into_projects(repo, tmp_path, template):
+    core_test = template / "src/test/java/api/core/BearerTokenAuthProviderTest.java"
+    core_test.parent.mkdir(parents=True)
+    core_test.write_text("// core test", encoding="utf-8")
+    (template / "src/test/resources/testng").mkdir(parents=True)
+    (template / "src/test/resources/testng/core-suite.xml").write_text("<suite/>", encoding="utf-8")
+    (template / "src/test/resources/testng/suite.xml").write_text("<suite/>", encoding="utf-8")
+
+    run_generate(repo, tmp_path, template)
+
+    project = tmp_path / "project"
+    assert not (project / "src/test/java/api/core").exists()
+    assert not (project / "src/test/resources/testng/core-suite.xml").exists()
+    assert (project / "src/test/resources/testng/suite.xml").exists()

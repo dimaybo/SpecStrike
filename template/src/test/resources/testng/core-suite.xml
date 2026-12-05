@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
+<!-- Core tests of the template itself; not copied into generated projects. -->
+<suite name="Template core tests" verbose="1">
+    <test name="Core">
+        <packages>
+            <package name="api.core"/>
+        </packages>
+    </test>
+</suite>

@@ -98,7 +98,7 @@ Negative tests against a create or upsert endpoint also register cleanup for the
 
 ### Auth
 
-Requests go out as the default role from configuration. A scenario for a specific role calls `AuthContext.asUser("<role>")` or `AuthContext.asAnonymous()` first; `BaseApiTest` resets it after each test method.
+Requests go out as the default role from configuration. A scenario for a specific role calls `AuthContext.asUser("<role>")` or `AuthContext.asAnonymous()` first; `BaseApiTest` resets it after each test method. Tests of the login endpoint itself read a role's credentials with `Config.getCredential("role.<role>.username")` and `"role.<role>.password"`.
 
 ### Update mode
 

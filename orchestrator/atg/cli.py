@@ -87,6 +87,9 @@ def main(argv: list[str] | None = None) -> int:
             report = build_report(repo, args.run_id)
             Path(args.out).write_text(render_markdown(report), encoding="utf-8")
             print_report_summary(report, args.out)
+    except (EOFError, KeyboardInterrupt):
+        print("\ncancelled", file=sys.stderr)
+        return 130
     except (TestRunError, InitError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
