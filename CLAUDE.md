@@ -31,3 +31,16 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 6. `run` — done: diagnosis (`agent/failure-diagnoser.md`), then fixing of test bugs and flaky tests (`atg/fix.py`, `agent/test-fixer.md` + the Reference section of `test-writer.md`) on a `fix/...` branch; a fix counts only when the affected classes pass 3 verification reruns with no regressions; `--no-fix` to diagnose only
 7. `report` — done (Markdown; `build_report` + `render_markdown`)
 8. `init` — done (`atg/init.py`, `atg/login.py`): API key, Basic and bearer (login endpoint with reusable or per-call tokens, or fixed tokens); OAuth2 not supported
+
+## Next: SpecStrike
+
+The tool becomes **SpecStrike**, a public desktop app (wizard + dashboard) beside the CLI, on one core. Every decision (licence, providers, keys, wizard steps, stack, installer) is in the design doc's sections "SpecStrike: desktop app and public release" through "SpecStrike build order"; read them before working on any step below.
+
+1. Benchmark command: whole flow on FakeRESTApi and Petstore; compile rate, scenario coverage, pass rate, diagnosis accuracy
+2. Own agent loop with an Anthropic adapter, replacing the Claude Agent SDK only at benchmark parity
+3. OpenAI adapter, passing the benchmark on at least one preset
+4. Roles file (`init --roles`, `${ENV}` secrets, permissions) and `ci` command
+5. Backend server (FastAPI) with progress events and cancellation in the core
+6. Wizard (React + TypeScript in pywebview)
+7. Dashboard and test browser
+8. Installer (PyInstaller + Inno Setup) and first public alpha
