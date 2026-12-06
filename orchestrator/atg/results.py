@@ -1,6 +1,8 @@
 """Parse TestNG's testng-results.xml and the diagnosis agent's answer."""
 from __future__ import annotations
 
+import json
+
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -41,6 +43,20 @@ class ConfigFailure:
 class RunResults:
     tests: list[TestRun] = field(default_factory=list)
     config_failures: list[ConfigFailure] = field(default_factory=list)
+    exchanges: list[dict] = field(default_factory=list)
+    """HTTP exchanges the template's `ExchangeRecorder` wrote, one dict per request, in order."""
+
+
+def parse_exchanges(text: str) -> list[dict]:
+    """`target/atg-exchanges.jsonl`; a line cut off by a killed JVM is skipped."""
+    exchanges = []
+    for line in text.splitlines():
+        if line.strip():
+            try:
+                exchanges.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return exchanges
 
 
 def parse_results(xml_text: str) -> RunResults:

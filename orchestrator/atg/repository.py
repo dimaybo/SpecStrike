@@ -70,6 +70,16 @@ CREATE TABLE IF NOT EXISTS results (
     message     TEXT NOT NULL,
     PRIMARY KEY (run_id, attempt, test_class, method, invocation)
 );
+CREATE TABLE IF NOT EXISTS exchanges (
+    run_id     INTEGER NOT NULL REFERENCES runs(id),
+    seq        INTEGER NOT NULL,
+    test       TEXT,
+    invocation INTEGER NOT NULL,
+    phase      TEXT NOT NULL,
+    data       TEXT NOT NULL,
+    PRIMARY KEY (run_id, seq)
+);
+CREATE INDEX IF NOT EXISTS exchanges_by_test ON exchanges (run_id, test, invocation);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -416,6 +426,25 @@ class SqliteRepository:
                              method=r["method"], invocation=r["invocation"], scenario_id=r["scenario_id"],
                              status=r["status"], params=json.loads(r["params"]), exception=r["exception"],
                              message=r["message"]) for r in rows]
+
+    def add_exchanges(self, run_id: int, exchanges: list[dict]) -> None:
+        """The HTTP exchanges of a run's full first attempt, as the template recorded them."""
+        with self._db:
+            self._db.executemany("INSERT OR REPLACE INTO exchanges VALUES (?, ?, ?, ?, ?, ?)",
+                                 [(run_id, e.get("seq", i), e.get("test"), int(e.get("invocation") or 0),
+                                   e.get("phase") or "unknown", json.dumps(e)) for i, e in enumerate(exchanges)])
+
+    def exchanges(self, run_id: int, test: str, invocation: int | None = None) -> list[dict]:
+        """A test's exchanges in order; `test` is `pkg.Class#method`, or `pkg.Class` for its class's setup."""
+        if "#" in test:
+            rows = self._db.execute(
+                "SELECT data FROM exchanges WHERE run_id = ? AND test = ? AND (? IS NULL OR invocation = ?) "
+                "ORDER BY seq", (run_id, test, invocation, invocation)).fetchall()
+        else:
+            rows = self._db.execute(
+                "SELECT data FROM exchanges WHERE run_id = ? AND phase = 'setup' AND test LIKE ? ORDER BY seq",
+                (run_id, test + "#%")).fetchall()
+        return [json.loads(r["data"]) for r in rows]
 
     def add_diagnosis(self, run_id: int, scenario_id: str, class_: str, reason: str) -> None:
         with self._db:

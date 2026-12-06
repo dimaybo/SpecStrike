@@ -84,6 +84,7 @@ def run(repo: SqliteRepository, project: Path, runner: TestRunner, diagnoser: Di
     progress.event("tests_started", step="run", run_id=run_id)
     first = runner.run_all(project)
     repo.add_results(run_id, 1, first.tests)
+    repo.add_exchanges(run_id, first.exchanges)
     report = RunReport(run_id=run_id, total=len(first.tests),
                        passed=sum(t.status == "PASS" for t in first.tests))
     progress.event("tests_finished", step="run", total=report.total, passed=report.passed)

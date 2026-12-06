@@ -8,11 +8,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from atg.results import RunResults, parse_results
+from atg.results import RunResults, parse_exchanges, parse_results
 
 SUITE = Path("src/test/resources/testng/suite.xml")
 RESULTS = Path("target/surefire-reports/testng-results.xml")
 RERUN_SUITE = Path("target/atg/rerun-suite.xml")
+EXCHANGES = Path("target/atg-exchanges.jsonl")
+"""Written by the template's ExchangeRecorder (projects generated before it existed write none)."""
 MAX_OUTPUT = 4000
 
 
@@ -58,8 +60,9 @@ class MavenRunner:
         return self._test(project, [f"-Dsuite={suite}"])
 
     def _test(self, project: Path, args: list[str]) -> RunResults:
-        results = project / RESULTS
+        results, exchanges = project / RESULTS, project / EXCHANGES
         results.unlink(missing_ok=True)
+        exchanges.unlink(missing_ok=True)
         if self.env:
             args = [f"-Denv={self.env}", *args]
         completed = subprocess.run([_mvn(), "-q", "-B", "test", "-Dmaven.test.failure.ignore=true", *args],
@@ -67,7 +70,10 @@ class MavenRunner:
         if not results.exists():
             output = (completed.stdout + completed.stderr)[-MAX_OUTPUT:]
             raise TestRunError(f"Maven produced no test results (exit {completed.returncode}):\n{output}")
-        return parse_results(results.read_text(encoding="utf-8"))
+        parsed = parse_results(results.read_text(encoding="utf-8"))
+        if exchanges.exists():
+            parsed.exchanges = parse_exchanges(exchanges.read_text(encoding="utf-8", errors="replace"))
+        return parsed
 
 
 def rerun_suite_xml(base_suite: str, selection: dict[tuple[str, str], list[int]]) -> str:

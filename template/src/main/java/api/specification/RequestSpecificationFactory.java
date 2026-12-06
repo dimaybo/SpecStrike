@@ -5,6 +5,7 @@ import io.restassured.filter.log.RequestLoggingFilter;
 import io.restassured.filter.log.ResponseLoggingFilter;
 import io.restassured.http.ContentType;
 import io.restassured.specification.RequestSpecification;
+import api.utils.ExchangeRecorder;
 import lombok.experimental.UtilityClass;
 
 import static api.utils.ApiLogCapture.getRequestCapture;
@@ -20,7 +21,8 @@ public final class RequestSpecificationFactory {
                 .setContentType(ContentType.JSON)
                 .setAccept(ContentType.JSON)
                 .addFilter(new RequestLoggingFilter(getRequestCapture()))
-                .addFilter(new ResponseLoggingFilter(getResponseCapture()));
+                .addFilter(new ResponseLoggingFilter(getResponseCapture()))
+                .addFilter(ExchangeRecorder.filter());
 
         if (isLogAllEnabled()) {
             builder

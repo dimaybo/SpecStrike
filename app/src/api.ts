@@ -83,6 +83,22 @@ export interface Work {
   branch: string; base: string | null; pending: boolean; path?: string;
   commits: { sha: string; subject: string }[]; files: { path: string; added: string; removed: string }[];
 }
+export interface TestRow {
+  key: string | null; scenario_id: string | null; test: string; invocation: number; tag: string; endpoint: string;
+  type: string; intent: string; expected_status: number | null; status: string | null; outcome: string;
+  attempts: string[]; diagnosis: { class: string; why: string } | null; message: string; summary: string;
+}
+export interface TestList { run: { id: number; started_at: string; git_commit: string | null } | null; tests: TestRow[] }
+export interface Exchange {
+  seq: number; test: string | null; phase: string; method: string; url: string; status?: number; error: string | null;
+  request_headers: [string, string][]; request_body: string | null; request_form?: [string, string][];
+  request_multipart?: { name: string; file?: string; value?: string }[];
+  response_headers?: [string, string][]; response_body?: string; elapsed_ms: number; curl: string;
+}
+export interface TestDetail extends TestRow {
+  revealed: boolean; exchanges: Exchange[]; setup: Exchange[]; recorded: boolean;
+  source: { path: string; code: string } | null; bug_report: string;
+}
 export interface Settings { provider: "sdk" | "anthropic" }
 
 export interface RolesDocument {
@@ -113,6 +129,10 @@ export const api = {
     call<unknown>("PATCH", `/projects/${id}/scenarios/${scenario}`, { status }),
   confirmPermissions: (id: string, cells: { role: string; endpoint: string; allowed: boolean }[]) =>
     call<{ confirmed: number; added: number; retired: number }>("PUT", `/projects/${id}/permissions`, { cells }),
+  tests: (id: string) => call<TestList>("GET", `/projects/${id}/tests`),
+  test: (id: string, row: { key: string | null; scenario_id: string | null }, reveal: boolean) =>
+    call<TestDetail>("GET", `/projects/${id}/tests/detail?${new URLSearchParams({
+      ...(row.key ? { key: row.key } : { scenario: row.scenario_id ?? "" }), reveal: String(reveal) })}`),
   work: (id: string) => call<Work>("GET", `/projects/${id}/work`),
   accept: (id: string) => call<{ merged_into: string; branches: string[]; commits: number }>(
     "POST", `/projects/${id}/work/accept`),

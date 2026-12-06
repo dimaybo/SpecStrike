@@ -283,3 +283,10 @@ def test_the_ai_key_goes_to_the_credential_store_and_is_never_returned(client, w
     assert "sk-ant" not in client.get("/api/secrets").text
     assert client.put("/api/secrets/anthropic", json={"value": ""}).json() == {"anthropic": False}
     assert client.put("/api/secrets/github", json={"value": "x"}).status_code == 404
+
+
+def test_the_test_browser_endpoints_answer_for_a_project_without_runs(client, project):
+    listing = client.get(f"/api/projects/{project['id']}/tests").json()
+
+    assert listing == {"run": None, "tests": []}
+    assert client.get(f"/api/projects/{project['id']}/tests/detail?scenario=SCN-1").status_code == 404

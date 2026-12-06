@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, OperationView, Permission, PlanView, ProjectSummary, Work } from "./api";
 import { Field, money, Notice, OperationLog, useOperation } from "./components";
+import { TestBrowser } from "./TestBrowser";
 
 export const PROJECT_STEPS = ["Plan", "Generate", "Accept", "Run", "CI", "Dashboard"];
 
@@ -388,7 +389,7 @@ function pct(part: number, whole: number) {
   return whole ? `${Math.round((100 * part) / whole)}%` : "–";
 }
 
-export function Dashboard({ summary }: StepProps) {
+export function Dashboard({ projectId, summary }: StepProps) {
   const { report } = summary;
   const run = report.run;
   return (
@@ -418,22 +419,12 @@ export function Dashboard({ summary }: StepProps) {
           ))}
         </tbody>
       </table>
-      {run && Object.keys(run.failures).length > 0 && (
-        <>
-          <h3>Failures in the last run</h3>
-          {Object.entries(run.failures).map(([cls, items]) => (
-            <details key={cls}>
-              <summary><span className={`class class-${cls}`}>{cls}</span> {items.length}</summary>
-              <ul>{items.map(([test, why]) => <li key={test}><code>{test}</code> {why}</li>)}</ul>
-            </details>
-          ))}
-        </>
-      )}
       {report.total.implemented > 0 && Object.values(report.drift).some((v) => v.length) && (
         <Notice kind="warn">The spec changed since the tests were generated: {Object.entries(report.drift)
           .filter(([, v]) => v.length).map(([k, v]) => `${v.length} ${DRIFT_WORDS[k] ?? k}`).join(", ")}.
           Run Plan and Generate again.</Notice>
       )}
+      <TestBrowser projectId={projectId} />
       <p className="muted">Spec: {summary.settings.spec} · environment {summary.settings.env} · tests in <code>{summary.settings.project}</code></p>
     </div>
   );

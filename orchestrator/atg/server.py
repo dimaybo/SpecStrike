@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from atg.adapters import PROVIDERS, make_adapters
+from atg.browser import test_detail, test_list
 from atg.ci import ci
 from atg.generate import generate, git
 from atg.init import (HttpProber, InitError, ScriptedPrompter, default_base_url, detect_auth, init,
@@ -279,6 +280,25 @@ class Workspace:
         if pid in self.running:
             raise HTTPException(409, f"{self.operations[self.running[pid]].kind} is still running in this project")
 
+    # --- the test browser ------------------------------------------------------------------------
+
+    def tests(self, pid: str, reveal: bool = False) -> dict:
+        repo = SqliteRepository(self.folder(pid) / DB)
+        try:
+            return test_list(repo, reveal)
+        finally:
+            repo.close()
+
+    def test(self, pid: str, key: str | None, scenario: str | None, reveal: bool) -> dict:
+        repo = SqliteRepository(self.folder(pid) / DB)
+        try:
+            detail = test_detail(repo, key, scenario, reveal)
+        finally:
+            repo.close()
+        if detail is None:
+            raise HTTPException(404, f"no test {key or scenario}")
+        return detail
+
     # --- generated work waiting for acceptance --------------------------------------------------
 
     def work(self, pid: str) -> dict:
@@ -494,6 +514,14 @@ def create_app(workspace: Workspace, token: str | None = None) -> FastAPI:
     @app.put("/api/projects/{pid}/permissions")
     def permissions(pid: str, body: dict = Body(...)):
         return workspace.confirm_permissions(pid, list(body.get("cells") or []))
+
+    @app.get("/api/projects/{pid}/tests")
+    def tests(pid: str, reveal: bool = False):
+        return workspace.tests(pid, reveal)
+
+    @app.get("/api/projects/{pid}/tests/detail")
+    def test(pid: str, key: str | None = None, scenario: str | None = None, reveal: bool = False):
+        return workspace.test(pid, key, scenario, reveal)
 
     @app.get("/api/projects/{pid}/work")
     def work(pid: str):

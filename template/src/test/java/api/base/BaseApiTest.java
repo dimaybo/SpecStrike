@@ -6,11 +6,13 @@ import api.config.Config;
 import io.restassured.RestAssured;
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.AfterMethod;
+import org.testng.annotations.Listeners;
 import org.testng.annotations.BeforeSuite;
 import org.testng.annotations.Optional;
 import org.testng.annotations.Parameters;
 
 
+@Listeners(ExchangeListener.class)  // records each test's HTTP exchanges for atg's test browser
 public abstract class BaseApiTest {
 
     @Parameters("ENV")
