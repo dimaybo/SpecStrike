@@ -334,3 +334,41 @@ def test_the_spec_picker_filters_are_valid_for_pywebview():
     from atg.server import SPEC_FILE_TYPES
 
     assert [parse_file_type(f)[0] for f in SPEC_FILE_TYPES] == ["OpenAPI or Swagger", "All files"]
+
+
+def test_finished_steps_come_from_the_project_itself(client, project):
+    from atg.repository import SqliteRepository
+    tests = Path(project["path"]) / "tests"
+    steps = lambda: client.get(f"/api/projects/{project['id']}").json()["steps"]
+
+    assert steps() == {"plan": False, "generate": False, "accept": False, "run": False, "ci": False,
+                       "dashboard": False}  # init plans without AI: nothing is done yet
+
+    repo = SqliteRepository(Path(project["path"]) / "atg.db")
+    repo.set_agent_planned("GET /pet/{}", "h")
+    repo.close()
+    git(tests, "checkout", "-q", "-b", "ci/20261206")
+    (tests / "Dockerfile").write_text("FROM maven\n", encoding="utf-8")
+    git(tests, "add", "-A")
+    git(tests, "commit", "-q", "-m", "Add CI files")
+    assert steps()["plan"] and not steps()["ci"]  # CI files still wait on their branch
+
+    client.post(f"/api/projects/{project['id']}/work/accept")
+    assert steps()["ci"]
+
+
+def test_ai_cost_is_kept_per_step_even_when_the_operation_fails(client, project, monkeypatch):
+    def generate_then_fail(ws, repo, options, progress):
+        progress.event("tag_finished", step="generate", tag="pet", cost_usd=0.40)
+        progress.event("tag_finished", step="generate", tag="store", cost_usd=0.25)
+        progress.event("tag_finished", step="diagnose", tag="pet", cost_usd=0.05)
+        progress.event("tag_finished", step="generate", tag="user", cost_usd=0.0)
+        raise RuntimeError("maven is not installed")
+
+    monkeypatch.setitem(server.OPERATIONS, "costly", generate_then_fail)
+    op = client.post(f"/api/projects/{project['id']}/operations", json={"kind": "costly"}).json()
+    assert wait(client, op["id"])["status"] == "failed"
+
+    usage = client.get(f"/api/projects/{project['id']}").json()["ai_usage"]
+
+    assert usage == {"generate": 0.65, "diagnose": 0.05}

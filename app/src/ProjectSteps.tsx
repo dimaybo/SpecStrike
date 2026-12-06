@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, OperationView, Permission, PlanView, ProjectSummary, Work } from "./api";
+import { api, OperationView, Permission, PlanView, ProjectSummary, windowApi, Work } from "./api";
 import { Field, money, Notice, OperationLog, useOperation } from "./components";
 import { TestBrowser } from "./TestBrowser";
 import { ToolsWarning } from "./Setup";
@@ -288,6 +288,7 @@ const CLASS_HELP: Record<string, string> = {
 export function RunStep({ projectId, summary, refresh, next }: StepProps) {
   const [env, setEnv] = useState(summary.settings.env);
   const [fix, setFix] = useState(true);
+  const [logAll, setLogAll] = useState(false);
   const operation = useOperation(projectId, "run", refresh);
   const result = operation.op?.status === "done" ? operation.op.result : null;
   const byClass = useMemo(() => {
@@ -309,13 +310,22 @@ export function RunStep({ projectId, summary, refresh, next }: StepProps) {
         <Field label="Environment"><input value={env} onChange={(e) => setEnv(e.target.value)} /></Field>
         <label className="check"><input type="checkbox" checked={fix} onChange={(e) => setFix(e.target.checked)} />
           Let the AI fix test bugs</label>
-        <button onClick={() => operation.start({ env, fix })} disabled={operation.running}>Run</button>
+        <label className="check" title="Prints every request and response (headers and bodies) into the run log. Slower, and the log holds your test credentials.">
+          <input type="checkbox" checked={logAll} onChange={(e) => setLogAll(e.target.checked)} />
+          Log every request and response</label>
+        <button onClick={() => operation.start({ env, fix, log_all: logAll })} disabled={operation.running}>Run</button>
       </div>
       {operation.error && <Notice kind="error">{operation.error}</Notice>}
       <OperationLog op={operation.op} events={operation.events} onCancel={operation.cancel} />
       {result && (
         <div className="card">
           <h3>{result.passed} of {result.total} passed <span className="muted">· diagnosis {money(result.cost_usd)}</span></h3>
+          {result.log && (
+            <div className="row">
+              <span className="muted grow">Maven output{operation.op?.options?.log_all ? " with every request and response" : ""}: <code>{result.log}</code></span>
+              {windowApi() && <button className="secondary small" onClick={() => windowApi()?.open_log(result.log)}>Open log</button>}
+            </div>
+          )}
           {Object.entries(byClass).map(([cls, items]) => (
             <details key={cls} open={cls === "api-bug"}>
               <summary><span className={`class class-${cls}`}>{cls}</span> {items.length} <span className="muted">— {CLASS_HELP[cls] ?? ""}</span></summary>
@@ -408,6 +418,7 @@ export function Dashboard({ projectId, summary }: StepProps) {
         <div className="tile"><span className="tile-value">{run ? (run.failures["api-bug"]?.length ?? 0) : "–"}</span>
           <span className="tile-label">API bugs found</span></div>
       </div>
+      <AiCost usage={summary.ai_usage ?? {}} />
       <h3>Coverage by group</h3>
       <table className="results">
         <thead><tr><th>Group</th><th>Endpoints covered</th><th>Scenarios automated</th><th /></tr></thead>
@@ -434,3 +445,26 @@ export function Dashboard({ projectId, summary }: StepProps) {
 }
 
 export type { OperationView };
+
+const COST_STEPS: [string, string][] = [["plan", "Planning"], ["generate", "Writing tests"], ["diagnose", "Diagnosing failures"],
+                                         ["fix", "Fixing tests"]];
+
+function AiCost({ usage }: { usage: Record<string, number> }) {
+  const total = Object.values(usage).reduce((a, b) => a + b, 0);
+  if (!total) return null;
+  return (
+    <>
+      <h3>AI cost so far <span className="muted">· {money(total)}</span></h3>
+      <table className="results">
+        <tbody>
+          {COST_STEPS.filter(([key]) => usage[key]).map(([key, label]) => (
+            <tr key={key}><td>{label}</td><td>{money(usage[key])}</td>
+              <td className="bar-cell"><div className="bar"><div style={{ width: `${(100 * usage[key]) / total}%` }} /></div></td></tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted">At Anthropic API prices. With a Claude Code subscription you pay no extra, but the same work
+        counts against your plan's usage limits.</p>
+    </>
+  );
+}

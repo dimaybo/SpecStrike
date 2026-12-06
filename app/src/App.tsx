@@ -58,18 +58,19 @@ export function App() {
   );
 }
 
-function Wizard({ current, reachable, go, children }: {
-  current: number; reachable: number; go: (step: number) => void; children: React.ReactNode;
+function Wizard({ current, reachable, go, children, done = [] }: {
+  current: number; reachable: number; go: (step: number) => void; children: React.ReactNode; done?: boolean[];
 }) {
   const steps = [...NEW_STEPS, ...PROJECT_STEPS];
+  const isDone = (i: number) => i < NEW_STEPS.length ? reachable >= NEW_STEPS.length : !!done[i - NEW_STEPS.length];
   return (
     <div className="wizard">
       <nav className="steps">
         {steps.map((name, i) => (
-          <button key={name} className={`stepitem ${i === current ? "current" : ""} ${i < NEW_STEPS.length && reachable >= NEW_STEPS.length ? "done" : ""}`}
+          <button key={name} className={`stepitem ${i === current ? "current" : ""} ${isDone(i) ? "done" : ""}`}
                   disabled={i > reachable || (reachable >= NEW_STEPS.length && i < NEW_STEPS.length)}
                   onClick={() => go(i)}>
-            <span className="stepnum">{i < NEW_STEPS.length && reachable >= NEW_STEPS.length ? "✓" : i + 1}</span>{name}
+            <span className="stepnum">{isDone(i) ? "✓" : i + 1}</span>{name}
           </button>
         ))}
       </nav>
@@ -88,7 +89,8 @@ function ProjectWizard({ id, step, go }: { id: string; step: number; go: (step: 
   const index = step - NEW_STEPS.length;
   const View = STEP_VIEWS[index];
   return (
-    <Wizard current={step} reachable={NEW_STEPS.length + PROJECT_STEPS.length - 1} go={go}>
+    <Wizard current={step} reachable={NEW_STEPS.length + PROJECT_STEPS.length - 1} go={go}
+            done={PROJECT_STEPS.map((name) => !!summary?.steps?.[name.toLowerCase()])}>
       {error && <Notice kind="error">{error}</Notice>}
       {created.length > 0 && index === 0 && (
         <Notice kind="ok">

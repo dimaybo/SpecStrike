@@ -124,6 +124,12 @@ CREATE TABLE IF NOT EXISTS diagnoses (
     reason      TEXT NOT NULL,
     PRIMARY KEY (run_id, scenario_id)
 );
+CREATE TABLE IF NOT EXISTS ai_usage (
+    at       TEXT NOT NULL,
+    step     TEXT NOT NULL,
+    tag      TEXT NOT NULL,
+    cost_usd REAL NOT NULL
+);
 """
 
 
@@ -350,6 +356,18 @@ class SqliteRepository:
         """The endpoint definition hash the planning agent last saw."""
         row = self._db.execute("SELECT hash FROM agent_plans WHERE endpoint_key = ?", (endpoint_key,)).fetchone()
         return row["hash"] if row else None
+
+    def add_ai_usage(self, step: str, tag: str, cost_usd: float, at: str) -> None:
+        with self._db:
+            self._db.execute("INSERT INTO ai_usage VALUES (?, ?, ?, ?)", (at, step, tag, cost_usd))
+
+    def ai_usage(self) -> dict[str, float]:
+        """AI cost per step (plan, generate, diagnose, fix) over the project's life, in USD."""
+        rows = self._db.execute("SELECT step, SUM(cost_usd) FROM ai_usage GROUP BY step").fetchall()
+        return {row[0]: round(row[1], 4) for row in rows}
+
+    def agent_planned_count(self) -> int:
+        return self._db.execute("SELECT COUNT(*) FROM agent_plans").fetchone()[0]
 
     def set_agent_planned(self, endpoint_key: str, hash_: str) -> None:
         with self._db:

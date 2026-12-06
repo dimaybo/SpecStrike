@@ -10,6 +10,8 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
+from datetime import datetime, timezone
 import secrets
 import sys
 import threading
@@ -25,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 
 from atg import toolchain, updates
 from atg.adapters import PROVIDERS, make_adapters
+from atg.build import RUN_LOG
 from atg.console import hide_child_consoles
 from atg.paths import FROZEN
 from atg.browser import test_detail, test_list
@@ -154,12 +157,27 @@ class Workspace:
         try:
             report = plain(build_report(repo))
             settings = {k: repo.setting(k) for k in ("spec", "env", "project", "roles_file")}
+            ai_planned = repo.agent_planned_count() > 0
+            ai_usage = repo.ai_usage()
         finally:
             repo.close()
         history = [op.view() for op in self.operations.values() if op.project_id == pid]
         for op in history:
             op.pop("events")
-        return {**self._project_view(folder), "settings": settings, "report": report, "operations": history}
+        return {**self._project_view(folder), "settings": settings, "report": report, "operations": history,
+                "steps": self._steps_done(pid, report, ai_planned, Path(settings["project"] or folder)),
+                "ai_usage": ai_usage}
+
+    def _steps_done(self, pid: str, report: dict, ai_planned: bool, tests: Path) -> dict[str, bool]:
+        """Which project steps are finished, from the project itself (not this session), for the step list."""
+        generated = report["total"]["implemented"] > 0
+        try:
+            pending = self.work(pid)["pending"] if (tests / ".git").exists() else False
+        except Exception:  # noqa: BLE001 - a broken repository only costs the checkmark
+            pending = True
+        return {"plan": ai_planned or generated, "generate": generated, "accept": generated and not pending,
+                "run": report["run"] is not None, "ci": (tests / "Dockerfile").exists() and not pending,
+                "dashboard": False}
 
     # --- settings -------------------------------------------------------------------------
 
@@ -205,6 +223,7 @@ class Workspace:
         except Exception as error:  # the app shows it; the server keeps serving
             operation.status, operation.error = "failed", f"{type(error).__name__}: {error}"
         finally:
+            _record_ai_usage(repo, operation)
             repo.close()
             operation.finished_at = time.time()
             operation.progress.event("finished", status=operation.status, error=operation.error)
@@ -401,8 +420,11 @@ def _generate(ws: Workspace, repo, options: dict, progress: Progress):
 def _run(ws: Workspace, repo, options: dict, progress: Progress):
     adapters = ws.adapters(repo, progress, fix=options.get("fix", True))
     env = options.get("env") or repo.setting("env")
-    return run(repo, Path(repo.setting("project")), adapters.runner(env), adapters.diagnoser, adapters.fixing,
-               progress)
+    project = Path(repo.setting("project"))
+    report = run(repo, project, adapters.runner(env, log_all=bool(options.get("log_all"))), adapters.diagnoser,
+                 adapters.fixing, progress)
+    log = project / RUN_LOG
+    return {**plain(report), "log": str(log) if log.exists() else None}
 
 
 def _ci(ws: Workspace, repo, options: dict, progress: Progress):
@@ -637,6 +659,15 @@ def serve(home: Path, projects_root: Path, template: Path, port: int) -> None:
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 
+def _record_ai_usage(repo: SqliteRepository, operation: Operation) -> None:
+    """Every AI session's cost (its `tag_finished` event), kept even when the operation fails or is cancelled."""
+    for event in operation.progress.events():
+        cost = event.data.get("cost_usd")
+        if event.kind == "tag_finished" and cost:
+            stamp = datetime.fromtimestamp(event.at, timezone.utc).isoformat()
+            repo.add_ai_usage(event.data.get("step") or operation.kind, event.data.get("tag", ""), float(cost), stamp)
+
+
 def copy_to_clipboard(text: str) -> bool:
     if sys.platform != "win32":
         return False
@@ -689,6 +720,14 @@ class WindowApi:
     def copy(self, text: str) -> bool:
         """The Windows clipboard directly: WebView2 refuses the browser clipboard without a fresh user gesture."""
         return copy_to_clipboard(text)
+
+    def open_log(self, path: str) -> bool:
+        """Opens a run log in the default text editor; only `.log` files."""
+        target = Path(path)
+        if target.suffix != ".log" or not target.is_file():
+            return False
+        os.startfile(target)  # noqa: S606 - Windows only, a file the run wrote
+        return True
 
     def pick_folder(self) -> str | None:
         import webview

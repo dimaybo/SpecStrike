@@ -67,6 +67,8 @@ export interface OperationView {
 export interface ProjectSummary extends Project {
   settings: { spec: string; env: string; project: string; roles_file: string | null };
   report: Report; operations: OperationView[];
+  steps: Record<string, boolean>;
+  ai_usage: Record<string, number>;
 }
 export interface ProgressEvent { seq: number; at: number; kind: string; data: Record<string, any> }
 export interface Scenario {
@@ -165,7 +167,7 @@ export function follow(opId: string, since: number, onEvent: (event: ProgressEve
 
 // --- the desktop window ------------------------------------------------------------------------
 
-interface WindowApi { pick_file(): Promise<string | null>; pick_folder(): Promise<string | null>; copy(text: string): Promise<boolean> }
+interface WindowApi { pick_file(): Promise<string | null>; pick_folder(): Promise<string | null>; copy(text: string): Promise<boolean>; open_log(path: string): Promise<boolean> }
 
 /** Native file pickers when running in the app window; absent in a plain browser. */
 export function windowApi(): WindowApi | null {

@@ -43,30 +43,45 @@ class MavenBuild:
         return BuildResult(ok=completed.returncode == 0, output=completed.stdout + completed.stderr)
 
 
+RUN_LOG = Path("target") / "atg-run.log"
+"""Maven's output of the last run and its reruns; with `log_all`, every request and response too."""
+
+
 class MavenRunner:
     """Runs the suite with `mvn test`; reruns write a TestNG suite with only the selected invocations."""
 
-    def __init__(self, env: str | None = None) -> None:
+    def __init__(self, env: str | None = None, log_all: bool = False) -> None:
         self.env = env
+        self.log_all = log_all
+        """Every request and response printed (`restAssured.logAll`), into the run log."""
 
     def run_all(self, project: Path) -> RunResults:
-        return self._test(Path(project), [])
+        (Path(project) / RUN_LOG).unlink(missing_ok=True)
+        return self._test(Path(project), [], "full run")
 
     def rerun(self, project: Path, selection: dict[tuple[str, str], list[int]]) -> RunResults:
         project = Path(project)
         suite = project / RERUN_SUITE
         suite.parent.mkdir(parents=True, exist_ok=True)
         suite.write_text(rerun_suite_xml((project / SUITE).read_text(encoding="utf-8"), selection), encoding="utf-8")
-        return self._test(project, [f"-Dsuite={suite}"])
+        return self._test(project, [f"-Dsuite={suite}"], "rerun of the failures")
 
-    def _test(self, project: Path, args: list[str]) -> RunResults:
+    def _test(self, project: Path, args: list[str], label: str = "run") -> RunResults:
         results, exchanges = project / RESULTS, project / EXCHANGES
         results.unlink(missing_ok=True)
         exchanges.unlink(missing_ok=True)
         if self.env:
             args = [f"-Denv={self.env}", *args]
-        completed = subprocess.run([_mvn(), "-q", "-B", "test", "-Dmaven.test.failure.ignore=true", *args],
-                                   cwd=project, capture_output=True, text=True, env=toolchain.environment())
+        if self.log_all:
+            args = ["-DrestAssured.logAll=true", *args]
+        command = [_mvn(), "-q", "-B", "test", "-Dmaven.test.failure.ignore=true", *args]
+        completed = subprocess.run(command, cwd=project, capture_output=True, text=True, encoding="utf-8",
+                                   errors="replace", env=toolchain.environment())
+        log = project / RUN_LOG
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a", encoding="utf-8") as out:
+            out.write(f"===== {label}: {' '.join(command[1:])} (exit {completed.returncode})\n")
+            out.write(completed.stdout + completed.stderr + "\n")
         if not results.exists():
             output = (completed.stdout + completed.stderr)[-MAX_OUTPUT:]
             raise TestRunError(f"Maven produced no test results (exit {completed.returncode}):\n{output}")
