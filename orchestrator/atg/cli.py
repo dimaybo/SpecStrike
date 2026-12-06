@@ -10,6 +10,7 @@ from pathlib import Path
 from atg.agent import READ_ONLY_TOOLS, AgentSettings, ClaudeAgent, ClaudeDiagnoser, ClaudePlanner
 from atg.benchmark import (Adapters, BenchmarkError, Scorecard, load_case, metrics, rescore, run_case, save,
                            write_results)
+from atg.ci import DEFAULT_TARGETS as CI_DEFAULT_TARGETS, TARGETS as CI_TARGETS, CiError, CiReport, ci
 from atg.build import MavenBuild, MavenRunner, TestRunError
 from atg.generate import GenerateReport, generate
 from atg.init import ConsolePrompter, HttpProber, InitError, init, project_default_role, project_roles
@@ -93,6 +94,13 @@ def main(argv: list[str] | None = None) -> int:
     bench_parser.add_argument("--workdir", default=str(BENCHMARK / "runs"))
     bench_parser.add_argument("--results", default=str(BENCHMARK / "results"))
     bench_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
+    ci_parser = commands.add_parser("ci", help="Write CI files (Dockerfile, Jenkinsfile, GitHub Actions, GitLab) "
+                                               "into the project on a ci/... branch")
+    ci_parser.add_argument("--project", help="Generated Maven project (default: the one from atg init)")
+    ci_parser.add_argument("--target", action="append", dest="targets", choices=CI_TARGETS,
+                           help=f"Repeatable; default: {', '.join(CI_DEFAULT_TARGETS)}")
+    ci_parser.add_argument("--env", help="Environment the jobs test by default (default: qa, or the only one)")
+    ci_parser.add_argument("--force", action="store_true", help="Replace CI files that already exist")
     report_parser = commands.add_parser("report", help="Write coverage, last run, spec drift and agent notes as Markdown")
     report_parser.add_argument("--out", default="atg-report.md", help="Markdown file (default: atg-report.md)")
     report_parser.add_argument("--run", type=int, dest="run_id", help="Run to report (default: the latest)")
@@ -102,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
 
     repo = SqliteRepository(args.db)
     try:
-        if args.command in ("generate", "run"):
+        if args.command in ("generate", "run", "ci"):
             args.project = args.project or repo.setting("project")
             if not args.project:
                 print("error: no project; pass --project or run atg init first", file=sys.stderr)
@@ -156,6 +164,9 @@ def main(argv: list[str] | None = None) -> int:
             print_run_report(report)
             if not report.ok:
                 return 1
+        elif args.command == "ci":
+            report = ci(Path(args.project), tuple(args.targets or CI_DEFAULT_TARGETS), args.env, args.force)
+            print_ci_report(report)
         elif args.command == "report":
             report = build_report(repo, args.run_id)
             Path(args.out).write_text(render_markdown(report), encoding="utf-8")
@@ -166,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     except (TestRunError, InitError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    except (SpecError, RolesError) as error:
+    except (SpecError, RolesError, CiError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     finally:
@@ -349,6 +360,16 @@ def print_run_report(report: RunReport) -> None:
         for case_id, (outcome, detail) in sorted(fix.outcomes.items(), key=lambda e: (e[0][:2], int(e[0].split("-")[1]))):
             print(f"  {case_id:<8} {outcome:<10} {detail}")
         print(f"fix cost ${fix.cost_usd:.2f}")
+
+
+def print_ci_report(report: CiReport) -> None:
+    if report.branch:
+        print(f"branch {report.branch}: " + ", ".join(report.written))
+    if report.kept:
+        print("kept (already there; --force replaces them): " + ", ".join(report.kept))
+    if report.secrets:
+        print("create these secrets in your CI system: " + ", ".join(report.secrets))
+    print("see CI.md in the project; merge the branch after review")
 
 
 def print_report_summary(report: Report, out: str) -> None:
