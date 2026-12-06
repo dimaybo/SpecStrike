@@ -1,0 +1,10 @@
+# FakeRESTApi: answers every write with 200 but stores nothing, and documents no error statuses.
+name: fakerestapi
+spec: https://fakerestapi.azurewebsites.net/swagger/v1/swagger.json
+answers:
+  base_url: https://fakerestapi.azurewebsites.net
+key:
+  - class: api-bug
+    endpoint: "GET *"
+    type: happy
+    why: the API accepts creates with 200 but never stores them, so reading the created entry back fails

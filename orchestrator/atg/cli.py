@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from atg.agent import READ_ONLY_TOOLS, AgentSettings, ClaudeAgent, ClaudeDiagnoser, ClaudePlanner
+from atg.benchmark import Adapters, BenchmarkError, Scorecard, load_case, metrics, run_case, write_results
 from atg.build import MavenBuild, MavenRunner, TestRunError
 from atg.generate import GenerateReport, generate
 from atg.init import ConsolePrompter, HttpProber, InitError, init, project_default_role, project_roles
@@ -20,6 +23,7 @@ from atg.spec import SpecError
 from atg.sync import SyncReport, sync
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+BENCHMARK = REPO_ROOT / "benchmark"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -69,10 +73,22 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument("--fix-budget-usd", type=float, default=AgentSettings.max_budget_usd,
                             help="Spending limit per fix session")
     run_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
+    bench_parser = commands.add_parser(
+        "benchmark", help="Run the whole flow on the benchmark APIs and score it (uses real AI sessions)")
+    bench_parser.add_argument("--case", action="append", dest="cases",
+                              help="Case name from benchmark/cases (repeatable; default: all)")
+    bench_parser.add_argument("--label", default="run", help="Name for this result, e.g. sdk-sonnet")
+    bench_parser.add_argument("--baseline", help="Earlier result JSON to compare with")
+    bench_parser.add_argument("--no-fix", action="store_true", help="Skip fixing; diagnose only")
+    bench_parser.add_argument("--workdir", default=str(BENCHMARK / "runs"))
+    bench_parser.add_argument("--results", default=str(BENCHMARK / "results"))
+    bench_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
     report_parser = commands.add_parser("report", help="Write coverage, last run, spec drift and agent notes as Markdown")
     report_parser.add_argument("--out", default="atg-report.md", help="Markdown file (default: atg-report.md)")
     report_parser.add_argument("--run", type=int, dest="run_id", help="Run to report (default: the latest)")
     args = parser.parse_args(argv)
+    if args.command == "benchmark":
+        return benchmark(args)
 
     repo = SqliteRepository(args.db)
     try:
@@ -140,6 +156,59 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         repo.close()
     return 0
+
+
+def benchmark(args) -> int:
+    paths = sorted((BENCHMARK / "cases").glob("*.yaml"))
+    try:
+        cases = [load_case(p) for p in paths]
+    except BenchmarkError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    if args.cases:
+        unknown = set(args.cases) - {c.name for c in cases}
+        if unknown:
+            print(f"error: unknown cases {', '.join(sorted(unknown))}; known: "
+                  f"{', '.join(c.name for c in cases)}", file=sys.stderr)
+            return 2
+        cases = [c for c in cases if c.name in args.cases]
+    baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8")) if args.baseline else None
+
+    template = Path(args.template)
+    writer = (REPO_ROOT / "agent" / "test-writer.md").read_text(encoding="utf-8")
+    fixing = None
+    if not args.no_fix:
+        fixing = Fixing(ClaudeAgent(AgentSettings()), MavenBuild(),
+                        fixer_prompt((REPO_ROOT / "agent" / "test-fixer.md").read_text(encoding="utf-8"), writer),
+                        core_files(template))
+    adapters = Adapters(
+        planner=ClaudePlanner((REPO_ROOT / "agent" / "plan-writer.md").read_text(encoding="utf-8"),
+                              AgentSettings(effort="low", max_turns=3, max_budget_usd=0.5, tools=())),
+        writer_prompt=writer, agent=ClaudeAgent(AgentSettings()), build=MavenBuild(),
+        diagnoser=ClaudeDiagnoser((REPO_ROOT / "agent" / "failure-diagnoser.md").read_text(encoding="utf-8"),
+                                  AgentSettings(effort="low", max_turns=30, max_budget_usd=1.0,
+                                                tools=READ_ONLY_TOOLS)),
+        runner=MavenRunner, fixing=fixing, prober=HttpProber())
+    settings = {"provider": "claude-agent-sdk", "model": AgentSettings.model, "fix": not args.no_fix}
+
+    run_dir = Path(args.workdir) / f"{datetime.now():%Y%m%d-%H%M%S}-{args.label}"
+    cards: list[Scorecard] = []
+    for case in cases:
+        print(f"{case.name}: running init, plan, generate and run in {run_dir / case.name}", flush=True)
+        card = run_case(case, run_dir / case.name, template, adapters)
+        cards.append(card)
+        m = metrics(card)
+        print(f"{case.name}: " + (f"stopped: {card.error}; " if card.error else "") +
+              f"coverage {_pct(m['coverage'])}, pass rate {_pct(m['pass_rate'])}, "
+              f"diagnoses agreeing {len(card.agreed)}/{len(card.scored)} ({len(card.unscored)} not in the key), "
+              f"${m['cost_usd']:.2f}, {m['minutes']} min", flush=True)
+    json_path, md_path = write_results(cards, args.label, Path(args.results), settings, baseline)
+    print(f"results: {md_path} and {json_path.name}")
+    return 1 if any(c.error for c in cards) else 0
+
+
+def _pct(value: float | None) -> str:
+    return "—" if value is None else f"{value:.0%}"
 
 
 def print_sync_report(report: SyncReport) -> None:

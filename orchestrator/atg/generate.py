@@ -29,6 +29,8 @@ class TagResult:
     core_requests: list[str] = field(default_factory=list)
     spec_doubts: list[str] = field(default_factory=list)
     cost_usd: float = 0.0
+    compiled_first_try: bool = False
+    """The session's own code compiled without the follow-up turn on build errors."""
 
 
 @dataclass
@@ -82,6 +84,7 @@ def _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt
         return fail("the session changed read-only core files")
 
     built = build.compile(project)
+    first_try = built.ok
     if not built.ok:
         retry = session.follow_up(
             "The project does not compile. Fix every error below, run the build again, "
@@ -122,7 +125,7 @@ def _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt
     git(project, "commit", "-q", "--allow-empty", "-m", message)
     return TagResult(tag=tag, status="ok", implemented=implemented, skipped=agent_report.skipped,
                      core_requests=agent_report.core_requests, spec_doubts=agent_report.spec_doubts,
-                     cost_usd=cost)
+                     cost_usd=cost, compiled_first_try=first_try)
 
 
 # --- what to generate, in which order ---------------------------------------------

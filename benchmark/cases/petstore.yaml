@@ -1,0 +1,9 @@
+# Swagger Petstore v2: the public demo server; any API key is accepted.
+name: petstore
+spec: https://petstore.swagger.io/v2/swagger.json
+answers:
+  auth: true
+  roles: user
+  key.user: special-key
+  verify: false
+key: []
