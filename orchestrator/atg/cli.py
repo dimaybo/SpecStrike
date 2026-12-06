@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from atg.agent import READ_ONLY_TOOLS, AgentSettings, ClaudeAgent, ClaudeDiagnoser, ClaudePlanner
+from atg.adapters import make_adapters
 from atg.benchmark import (Adapters, BenchmarkError, Scorecard, load_case, metrics, rescore, run_case, save,
                            write_results)
 from atg.ci import DEFAULT_TARGETS as CI_DEFAULT_TARGETS, TARGETS as CI_TARGETS, CiError, CiReport, ci
@@ -101,12 +102,24 @@ def main(argv: list[str] | None = None) -> int:
                            help=f"Repeatable; default: {', '.join(CI_DEFAULT_TARGETS)}")
     ci_parser.add_argument("--env", help="Environment the jobs test by default (default: qa, or the only one)")
     ci_parser.add_argument("--force", action="store_true", help="Replace CI files that already exist")
+    serve_parser = commands.add_parser("serve", help="Start the desktop app's local server (127.0.0.1 only)")
+    serve_parser.add_argument("--port", type=int, default=8765)
+    serve_parser.add_argument("--home", default=str(Path.home() / ".specstrike"),
+                              help="App settings and the project list (default: ~/.specstrike)")
+    serve_parser.add_argument("--projects", default=str(Path.home() / "SpecStrike"),
+                              help="Where new projects go (default: ~/SpecStrike)")
+    serve_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
     report_parser = commands.add_parser("report", help="Write coverage, last run, spec drift and agent notes as Markdown")
     report_parser.add_argument("--out", default="atg-report.md", help="Markdown file (default: atg-report.md)")
     report_parser.add_argument("--run", type=int, dest="run_id", help="Run to report (default: the latest)")
     args = parser.parse_args(argv)
     if args.command == "benchmark":
         return benchmark(args)
+    if args.command == "serve":
+        from atg.server import serve
+
+        serve(Path(args.home), Path(args.projects), Path(args.template), args.port)
+        return 0
 
     repo = SqliteRepository(args.db)
     try:
@@ -235,32 +248,6 @@ def benchmark(args) -> int:
     json_path, md_path = write_results(cards, args.label, Path(args.results), settings, baseline)
     print(f"results: {md_path} and {json_path.name}")
     return 1 if any(c.error for c in cards) else 0
-
-
-def make_adapters(provider: str, template: Path, fix: bool = True) -> Adapters:
-    """The agents for every step, on the Claude Agent SDK (`sdk`) or on our own loop (`anthropic`)."""
-    prompt = lambda name: (REPO_ROOT / "agent" / name).read_text(encoding="utf-8")
-    writer = prompt("test-writer.md")
-    plan_settings = AgentSettings(effort="low", max_turns=3, max_budget_usd=0.5, tools=())
-    diagnose_settings = AgentSettings(effort="low", max_turns=30, max_budget_usd=1.0, tools=READ_ONLY_TOOLS)
-    if provider == "sdk":
-        agent = ClaudeAgent(AgentSettings())
-        planner = ClaudePlanner(prompt("plan-writer.md"), plan_settings)
-        diagnoser = ClaudeDiagnoser(prompt("failure-diagnoser.md"), diagnose_settings)
-    else:
-        from atg.anthropic_provider import AnthropicProvider
-        from atg.loop import LoopAgent, LoopDiagnoser, LoopPlanner
-
-        client = AnthropicProvider()
-        client.check(AgentSettings.model)
-        agent = LoopAgent(client, AgentSettings())
-        planner = LoopPlanner(client, prompt("plan-writer.md"), plan_settings)
-        diagnoser = LoopDiagnoser(client, prompt("failure-diagnoser.md"), diagnose_settings)
-    fixing = None
-    if fix:
-        fixing = Fixing(agent, MavenBuild(), fixer_prompt(prompt("test-fixer.md"), writer), core_files(template))
-    return Adapters(planner=planner, writer_prompt=writer, agent=agent, build=MavenBuild(), diagnoser=diagnoser,
-                    runner=MavenRunner, fixing=fixing, prober=HttpProber())
 
 
 def _pct(value: float | None) -> str:

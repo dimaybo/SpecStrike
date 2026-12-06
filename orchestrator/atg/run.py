@@ -13,6 +13,7 @@ from atg.build import Build
 from atg.fix import FixCase, FixReport, fix
 from atg.results import ConfigFailure, DiagnosisError, RunResults, TestRun, parse_diagnosis
 from atg.repository import ScenarioRecord, SqliteRepository
+from atg.progress import NO_PROGRESS, Progress
 
 RERUNS = 3
 MAX_MESSAGE = 2500
@@ -77,13 +78,15 @@ class _Case:
 
 
 def run(repo: SqliteRepository, project: Path, runner: TestRunner, diagnoser: Diagnoser,
-        fixing: Fixing | None = None) -> RunReport:
+        fixing: Fixing | None = None, progress: Progress = NO_PROGRESS) -> RunReport:
     project = Path(project)
     run_id = repo.start_run(str(project.resolve()), _git_commit(project))
+    progress.event("tests_started", step="run", run_id=run_id)
     first = runner.run_all(project)
     repo.add_results(run_id, 1, first.tests)
     report = RunReport(run_id=run_id, total=len(first.tests),
                        passed=sum(t.status == "PASS" for t in first.tests))
+    progress.event("tests_finished", step="run", total=report.total, passed=report.passed)
 
     failing = [t for t in first.tests if t.status != "PASS"]
     if not failing:
@@ -96,6 +99,8 @@ def run(repo: SqliteRepository, project: Path, runner: TestRunner, diagnoser: Di
     for positions in selection.values():
         positions.sort()
     for attempt in range(2, RERUNS + 2):
+        progress.check()
+        progress.event("rerun_started", step="run", attempt=attempt, of=RERUNS + 1, tests=len(failing))
         mapped = _map_back(runner.rerun(project, selection), selection)
         repo.add_results(run_id, attempt, mapped)
         for test in mapped:
@@ -122,7 +127,8 @@ def run(repo: SqliteRepository, project: Path, runner: TestRunner, diagnoser: Di
             report.diagnoses[case.scenario_id] = (class_, reason)
 
     setups = _setup_cases(blocked, first.config_failures)
-    answers, report.cost_usd = _diagnose(repo, project, diagnoser, to_agent, setups)
+    progress.check()
+    answers, report.cost_usd = _diagnose(repo, project, diagnoser, to_agent, setups, progress)
     for case in to_agent:
         report.diagnoses[case.scenario_id] = answers.get(
             case.scenario_id, ("undiagnosed", "the diagnosis session did not classify this scenario"))
@@ -138,12 +144,16 @@ def run(repo: SqliteRepository, project: Path, runner: TestRunner, diagnoser: Di
         repo.add_diagnosis(run_id, scenario_id, class_, reason)
     report.untracked_failures = sorted(set(report.untracked_failures))
 
+    progress.event("diagnosed", step="run",
+                   classes={c: sum(1 for k, _ in report.diagnoses.values() if k == c)
+                            for c in {k for k, _ in report.diagnoses.values()}})
     if fixing is not None:
+        progress.check()
         fix_cases = _fix_cases(repo, cases, report.diagnoses, setups, answers)
         definitions = {k: e.definition for k in {key for c in fix_cases for key in c.endpoint_keys}
                        if (e := repo.endpoint(k)) is not None}
         report.fix = fix(project, fix_cases, first, runner, fixing.agent, fixing.build, fixing.system_prompt,
-                         fixing.core, definitions)
+                         fixing.core, definitions, progress)
         classes = {case.id: case.class_ for case in fix_cases}
         for case_id, (outcome, detail) in report.fix.outcomes.items():
             repo.add_fix(run_id, case_id, classes[case_id], outcome, detail)
@@ -251,7 +261,8 @@ def _setup_cases(blocked: list[_Case], config_failures: list[ConfigFailure]) -> 
     return setups
 
 
-def _diagnose(repo, project, diagnoser, cases, setups) -> tuple[dict[str, tuple[str, str]], float]:
+def _diagnose(repo, project, diagnoser, cases, setups,
+              progress: Progress = NO_PROGRESS) -> tuple[dict[str, tuple[str, str]], float]:
     by_tag: dict[str, tuple[list[_Case], list[str]]] = {}
     for case in cases:
         by_tag.setdefault(_tag(repo, case), ([], []))[0].append(case)
@@ -261,9 +272,12 @@ def _diagnose(repo, project, diagnoser, cases, setups) -> tuple[dict[str, tuple[
     answers: dict[str, tuple[str, str]] = {}
     cost = 0.0
     for tag, (tag_cases, setup_ids) in sorted(by_tag.items()):
+        progress.check()
+        progress.event("tag_started", step="diagnose", tag=tag, cases=len(tag_cases) + len(setup_ids))
         prompt = diagnosis_input(repo, project, tag, tag_cases, {s: setups[s] for s in setup_ids})
         text, session_cost = diagnoser.diagnose(project, tag, prompt)
         cost += session_cost
+        progress.event("tag_finished", step="diagnose", tag=tag, cost_usd=session_cost)
         try:
             answers.update(parse_diagnosis(text))
         except DiagnosisError:

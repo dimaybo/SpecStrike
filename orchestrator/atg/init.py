@@ -382,6 +382,29 @@ def _credential_params(scheme: AuthScheme, credentials: dict[str, str]) -> tuple
     return {"Authorization": f"Basic {token}"}, {}
 
 
+class ScriptedPrompter:
+    """Answers `init` from a dict (a benchmark case, the app's wizard): the answer, else the default."""
+
+    def __init__(self, answers: dict[str, object]):
+        self.answers, self.said = answers, []
+
+    def ask(self, key: str, question: str, default: str | None = None) -> str:
+        if key in self.answers:
+            return str(self.answers[key])
+        if default is not None:
+            return default
+        raise InitError(f"no answer for `{key}` ({question})")
+
+    def secret(self, key: str, question: str) -> str:
+        return self.ask(key, question)
+
+    def confirm(self, key: str, question: str, default: bool = True) -> bool:
+        return bool(self.answers.get(key, default))
+
+    def say(self, text: str) -> None:
+        self.said.append(text)
+
+
 # --- console adapters ----------------------------------------------------------------
 
 class ConsolePrompter:

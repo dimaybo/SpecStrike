@@ -241,3 +241,26 @@ def test_a_planning_conversation_sends_no_tools_and_unknown_models_are_refused()
     with pytest.raises(AnthropicError, match="no price known"):
         AnthropicProvider(client).conversation("x", [], AgentSettings(model="claude-unknown"))
     assert price("claude-haiku-5-5", SimpleNamespace(input_tokens=1_000_000, output_tokens=0)) == pytest.approx(0.10)
+
+
+def test_a_cancel_stops_the_session_after_the_running_tools_without_another_model_call(tmp_path):
+    from atg.progress import Cancelled, Progress
+
+    progress = Progress()
+    (tmp_path / "a.txt").write_text("hi", encoding="utf-8")
+    provider = ScriptedProvider(Turn("", [ToolCall("1", "Read", {"file_path": "a.txt"})], "tool_use", 0.1),
+                                Turn("never sent", [], "end", 0.1))
+
+    session = LoopAgent(provider, AgentSettings(), progress).start("system", tmp_path)
+    original = session.tools.run
+
+    def run_then_cancel(*args):
+        result = original(*args)
+        progress.cancel()
+        return result
+
+    session.tools.run = run_then_cancel
+    with pytest.raises(Cancelled):
+        session.run("go")
+
+    assert len(provider.sent) == 1 and len(provider.turns) == 1

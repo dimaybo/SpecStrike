@@ -14,6 +14,7 @@ from atg.agent import Agent
 from atg.build import Build
 from atg.agent_report import ReportError, parse_report
 from atg.repository import DependencyRecord, EndpointRecord, ScenarioRecord, SqliteRepository
+from atg.progress import NO_PROGRESS, Cancelled, Progress
 
 MAX_BUILD_OUTPUT = 8000
 
@@ -40,7 +41,9 @@ class GenerateReport:
 
 
 def generate(repo: SqliteRepository, project: Path, template: Path, system_prompt: str,
-             agent: Agent, build: Build, only_tags: list[str] | None = None) -> GenerateReport:
+             agent: Agent, build: Build, only_tags: list[str] | None = None,
+             progress: Progress = NO_PROGRESS) -> GenerateReport:
+    """One agent session per tag, each committed on its own; a cancel keeps the finished tags."""
     project, template = Path(project), Path(template)
     endpoints = repo.endpoints()
     pending = _pending_by_tag(repo, endpoints)
@@ -58,12 +61,23 @@ def generate(repo: SqliteRepository, project: Path, template: Path, system_promp
     report = GenerateReport(branch=branch)
     core = core_files(template)
     for tag in tags:
+        progress.check()
         tag_endpoints = pending[tag]
         scenarios = {e.key: _scenarios_to_send(repo, e) for e in tag_endpoints}
         prompt = session_input(project, tag, tag_endpoints, scenarios,
                                [d for d in dependencies if d.endpoint_key in {e.key for e in tag_endpoints}])
-        result = _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt,
-                          agent, build, core)
+        progress.event("tag_started", step="generate", tag=tag, endpoints=len(tag_endpoints),
+                       scenarios=sum(len(group) for group in scenarios.values()))
+        try:
+            result = _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt,
+                              agent, build, core)
+        except Cancelled:
+            git(project, "reset", "--hard", "HEAD")
+            git(project, "clean", "-fd")
+            progress.event("tag_discarded", step="generate", tag=tag)
+            raise
+        progress.event("tag_finished", step="generate", tag=tag, status=result.status, reason=result.reason,
+                       implemented=len(result.implemented), cost_usd=result.cost_usd)
         report.tags.append(result)
     return report
 

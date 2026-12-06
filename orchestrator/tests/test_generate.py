@@ -256,3 +256,35 @@ def test_template_core_tests_are_not_copied_into_projects(repo, tmp_path, templa
     assert not (project / "src/test/java/api/core").exists()
     assert not (project / "src/test/resources/testng/core-suite.xml").exists()
     assert (project / "src/test/resources/testng/suite.xml").exists()
+
+
+def test_a_cancel_keeps_finished_tags_and_discards_the_one_in_progress(repo, tmp_path, template):
+    from atg.progress import Cancelled, Progress
+
+    progress = Progress()
+
+    class CancelInSecondTag(FakeAgent):
+        def start(self, system_prompt, project):
+            session = super().start(system_prompt, project)
+            if len(self.sessions) == 2:
+                plain_run = session.run
+
+                def run_and_cancel(prompt):
+                    result = plain_run(prompt)  # writes BillingTest.java, then the person presses Cancel
+                    progress.cancel()
+                    progress.check()
+                    return result
+                session.run = run_and_cancel
+            return session
+
+    with pytest.raises(Cancelled):
+        generate(repo, tmp_path / "project", template, "SYSTEM PROMPT", CancelInSecondTag(), FakeBuild(),
+                 progress=progress)
+
+    project = tmp_path / "project"
+    assert git(project, "log", "--format=%s").splitlines()[0] == "Generate customers tests"
+    assert git(project, "status", "--porcelain") == ""
+    assert not (project / "src/test/java/api/tests/billing").exists()
+    assert {s.status for s in repo.scenarios("POST /invoices")} == {"planned"}
+    kinds = [(e.kind, e.data.get("tag")) for e in progress.events()]
+    assert ("tag_finished", "customers") in kinds and ("tag_discarded", "billing") in kinds

@@ -19,7 +19,7 @@ from typing import Callable
 import yaml
 
 from atg.generate import TagResult, generate
-from atg.init import Prober, init, project_default_role, project_roles
+from atg.init import Prober, ScriptedPrompter, init, project_default_role, project_roles
 from atg.plan import plan
 from atg.repository import ScenarioRecord, SqliteRepository
 from atg.run import _STATUS_MISMATCH, Fixing, TestRunner, run
@@ -84,29 +84,6 @@ def load_case(path: Path) -> Case:
         rules.append(Rule(raw["class"], raw["why"], raw.get("endpoint", "*"), raw.get("type"),
                           raw.get("expected"), raw.get("actual"), raw.get("intent")))
     return Case(document.get("name") or path.stem, str(document["spec"]), dict(document.get("answers") or {}), rules)
-
-
-class ScriptedPrompter:
-    """Answers `init` from a case: the case's answer, else the question's default."""
-
-    def __init__(self, answers: dict[str, object]):
-        self.answers, self.said = answers, []
-
-    def ask(self, key: str, question: str, default: str | None = None) -> str:
-        if key in self.answers:
-            return str(self.answers[key])
-        if default is not None:
-            return default
-        raise BenchmarkError(f"the case has no answer for `{key}` ({question})")
-
-    def secret(self, key: str, question: str) -> str:
-        return self.ask(key, question)
-
-    def confirm(self, key: str, question: str, default: bool = True) -> bool:
-        return bool(self.answers.get(key, default))
-
-    def say(self, text: str) -> None:
-        self.said.append(text)
 
 
 # --- scoring ------------------------------------------------------------------------------

@@ -16,6 +16,7 @@ from atg.agent import Agent
 from atg.build import Build
 from atg.generate import MAX_BUILD_OUTPUT, file_hashes, git
 from atg.results import RunResults
+from atg.progress import NO_PROGRESS, Cancelled, Progress
 
 VERIFY_RERUNS = 3
 _ANSWER = re.compile(r"^\s*[-*]?\s*((?:SCN|SETUP)-\d+)\s*:\s*(fixed|not fixed)\s*[-–—:]\s*(.+?)\s*$", re.IGNORECASE)
@@ -57,7 +58,8 @@ def fixer_prompt(fixer: str, writer: str) -> str:
 
 
 def fix(project: Path, cases: list[FixCase], baseline: RunResults, runner, agent: Agent, build: Build,
-        system_prompt: str, core: list[Path], definitions: dict[str, dict]) -> FixReport:
+        system_prompt: str, core: list[Path], definitions: dict[str, dict],
+        progress: Progress = NO_PROGRESS) -> FixReport:
     report = FixReport()
     if not cases:
         return report
@@ -73,8 +75,18 @@ def fix(project: Path, cases: list[FixCase], baseline: RunResults, runner, agent
     git(project, "checkout", "-b", report.branch)
 
     for tag, tag_cases in sorted(by_tag.items()):
-        outcomes, cost = _fix_tag(project, tag, tag_cases, baseline, runner, agent, build, system_prompt,
-                                  core, definitions)
+        progress.check()
+        progress.event("tag_started", step="fix", tag=tag, cases=len(tag_cases))
+        try:
+            outcomes, cost = _fix_tag(project, tag, tag_cases, baseline, runner, agent, build, system_prompt,
+                                      core, definitions)
+        except Cancelled:
+            git(project, "reset", "--hard", "HEAD")
+            git(project, "clean", "-fd")
+            progress.event("tag_discarded", step="fix", tag=tag)
+            raise
+        progress.event("tag_finished", step="fix", tag=tag, cost_usd=cost,
+                       fixed=sum(o == "fixed" for o, _ in outcomes.values()), cases=len(outcomes))
         report.outcomes.update(outcomes)
         report.cost_usd += cost
     return report

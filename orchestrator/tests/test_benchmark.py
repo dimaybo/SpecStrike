@@ -5,6 +5,7 @@ import pytest
 from atg.benchmark import (BenchmarkError, Case, Rule, Scorecard, ScriptedPrompter, load_case, metrics,
                            render_markdown, rescore, score, _card_data)
 from atg.generate import TagResult
+from atg.init import InitError
 from atg.plan import plan
 from atg.repository import SqliteRepository
 from atg.results import TestRun
@@ -69,7 +70,7 @@ def test_scripted_prompter_answers_then_defaults_then_refuses():
     assert prompter.ask("env", "Environment", "qa") == "qa"
     assert prompter.confirm("auth", "Configure auth?") is False
     assert prompter.confirm("verify", "Check?") is True
-    with pytest.raises(BenchmarkError, match="no answer for `key.user`"):
+    with pytest.raises(InitError, match="no answer for `key.user`"):
         prompter.secret("key.user", "API key of role 'user'")
 
 

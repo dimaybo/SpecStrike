@@ -10,6 +10,7 @@ from typing import Any, Protocol
 
 from atg.plan_agent import (PlanReportError, Proposals, planning_input, read_proposals,
                             request_fields)
+from atg.progress import NO_PROGRESS, Progress
 
 CONSTRAINT_KEYWORDS = ("enum", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
                        "minLength", "maxLength", "pattern")
@@ -180,7 +181,7 @@ class PlanReport:
 
 
 def plan(repo, planner: Planner | None = None, roles: list[str] | None = None,
-         default_role: str | None = None) -> PlanReport:
+         default_role: str | None = None, progress: Progress = NO_PROGRESS) -> PlanReport:
     """Derive scenarios for new and stale endpoints; with a planner, the agent then adds scenarios,
     dependencies and role permissions for endpoints it has not seen in their current form.
     Confirmed permission cells become `auth` scenarios as that role."""
@@ -199,7 +200,11 @@ def plan(repo, planner: Planner | None = None, roles: list[str] | None = None,
 
     if planner is not None:
         for tag, group in _unplanned_by_tag(repo, endpoints).items():
+            progress.check()
+            progress.event("tag_started", step="plan", tag=tag, endpoints=len(group))
             result = _plan_tag(repo, planner, tag, group, live, roles or [])
+            progress.event("tag_finished", step="plan", tag=tag, cost_usd=result.cost_usd,
+                           added=len(result.added), error=result.error or "")
             report.agent.append(result)
             report.added += result.added
             report.retired += result.retired

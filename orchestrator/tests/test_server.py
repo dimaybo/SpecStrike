@@ -1,0 +1,197 @@
+import json
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from atg import server
+from atg.server import Workspace, create_app
+from test_init import FakeProber, git_identity, template  # noqa: F401
+
+PETSTORE = Path(__file__).parent / "fixtures" / "petstore-v2.json"
+TOKEN = "test-token"
+ANSWERS = {"base_url": "https://petstore.example", "verify": False, "roles": "user", "key.user": "${PET_KEY}"}
+
+
+@pytest.fixture
+def workspace(tmp_path, template):
+    return Workspace(tmp_path / "home", tmp_path / "projects", template, prober=FakeProber())
+
+
+@pytest.fixture
+def client(workspace):
+    with TestClient(create_app(workspace, TOKEN), base_url="http://127.0.0.1",
+                    headers={"X-ATG-Token": TOKEN}) as test_client:
+        yield test_client
+
+
+def wait(client, op_id, timeout=10.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        view = client.get(f"/api/operations/{op_id}").json()
+        if view["status"] != "running":
+            return view
+        time.sleep(0.05)
+    raise AssertionError(f"operation {op_id} still running")
+
+
+@pytest.fixture
+def project(client):
+    response = client.post("/api/projects", json={"name": "petstore", "spec": str(PETSTORE), "answers": ANSWERS})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+# --- the guard ---------------------------------------------------------------------------------
+
+def test_every_api_call_needs_the_token(workspace):
+    with TestClient(create_app(workspace, TOKEN), base_url="http://127.0.0.1") as anonymous:
+        assert anonymous.get("/api/health").status_code == 401
+        assert anonymous.get("/api/health", headers={"X-ATG-Token": "guess"}).status_code == 401
+        assert anonymous.get(f"/api/health?token={TOKEN}").status_code == 200
+
+
+def test_requests_for_another_host_are_refused(workspace):
+    """A web page that rebinds its own domain to 127.0.0.1 still sends its own Host header."""
+    with TestClient(create_app(workspace, TOKEN), base_url="http://evil.example",
+                    headers={"X-ATG-Token": TOKEN}) as remote:
+        assert remote.get("/api/health").status_code == 403
+
+
+# --- projects and the wizard -------------------------------------------------------------------
+
+def test_spec_preview_shows_what_the_first_wizard_step_needs(client):
+    preview = client.post("/api/spec/preview", json={"source": str(PETSTORE)}).json()
+
+    assert preview["title"] == "Swagger Petstore" and preview["endpoints"] == 20
+    assert set(preview["tags"]) == {"pet", "store", "user"}
+    assert {a["type"] for a in preview["auth"]} == {"apiKey", "oauth2"}
+
+
+def test_a_bad_spec_is_a_400_with_the_reason(client):
+    response = client.post("/api/spec/preview", json={"source": "no-such-file.json"})
+
+    assert response.status_code == 400 and response.json()["detail"]
+
+
+def test_create_project_runs_init_and_lists_it(client, project, tmp_path):
+    folder = Path(project["path"])
+
+    assert folder == (tmp_path / "projects" / "petstore").resolve() and project["available"]
+    assert (folder / "tests" / "pom.xml").exists()
+    assert "${PET_KEY}" in (folder / "tests/src/test/resources/credentials-qa.properties").read_text()
+    assert [p["id"] for p in client.get("/api/projects").json()] == [project["id"]]
+    again = client.post("/api/projects", json={"name": "petstore", "spec": str(PETSTORE), "answers": ANSWERS})
+    assert again.status_code == 409
+
+
+def test_a_missing_wizard_answer_is_a_400_naming_it(client):
+    answers = {k: v for k, v in ANSWERS.items() if k != "key.user"}
+
+    response = client.post("/api/projects", json={"name": "p2", "spec": str(PETSTORE), "answers": answers})
+
+    assert response.status_code == 400 and "key.user" in response.json()["detail"]
+
+
+def test_projects_survive_a_restart_and_can_be_forgotten(client, project, workspace, template):
+    again = Workspace(workspace.home, workspace.projects_root, template)
+    assert [p["id"] for p in again.projects()] == [project["id"]]
+
+    client.delete(f"/api/projects/{project['id']}")
+
+    assert client.get("/api/projects").json() == []
+    assert Path(project["path"], "atg.db").exists()  # forgetting keeps the files
+    reopened = client.post("/api/projects/open", json={"path": project["path"]}).json()
+    assert reopened["id"] == project["id"]
+
+
+def test_settings_validate_the_provider(client):
+    assert client.get("/api/settings").json() == {"provider": "sdk"}
+    assert client.put("/api/settings", json={"provider": "openai"}).status_code == 400
+    assert client.put("/api/settings", json={"theme": "dark"}).status_code == 400
+    assert client.put("/api/settings", json={"provider": "anthropic"}).json()["provider"] == "anthropic"
+
+
+# --- operations ----------------------------------------------------------------------------------
+
+def test_plan_without_the_agent_runs_in_the_background_and_reports(client, project):
+    started = client.post(f"/api/projects/{project['id']}/operations",
+                          json={"kind": "plan", "options": {"agent": False}})
+    assert started.status_code == 202
+
+    done = wait(client, started.json()["id"])
+
+    assert done["status"] == "done", done["error"]
+    assert len(done["result"]["planned_endpoints"]) == 20
+    assert done["result"]["added"] == []  # init planned already; nothing changed since
+    assert done["events"][-1]["kind"] == "finished"
+    summary = client.get(f"/api/projects/{project['id']}").json()
+    assert summary["report"]["total"]["scenarios"] > 0 and summary["operations"][0]["kind"] == "plan"
+
+
+@pytest.fixture
+def slow(monkeypatch):
+    """An operation that runs until cancelled, reporting each step."""
+    release = threading.Event()
+
+    def operation(ws, repo, options, progress):
+        for step in range(500):
+            progress.check()
+            progress.event("tag_started", step="slow", tag=f"t{step}")
+            release.wait(0.01)
+        return {"steps": 500}
+
+    monkeypatch.setitem(server.OPERATIONS, "slow", operation)
+    return release
+
+
+def test_one_operation_per_project_and_cancel_stops_it(client, project, slow):
+    first = client.post(f"/api/projects/{project['id']}/operations", json={"kind": "slow"}).json()
+
+    busy = client.post(f"/api/projects/{project['id']}/operations", json={"kind": "plan"})
+    assert busy.status_code == 409 and "slow is still running" in busy.json()["detail"]
+    assert client.get("/api/projects").json()[0]["running"] == first["id"]
+
+    client.post(f"/api/operations/{first['id']}/cancel")
+    done = wait(client, first["id"])
+
+    assert done["status"] == "cancelled" and done["result"] is None
+    assert client.get("/api/projects").json()[0]["running"] is None
+    again = client.post(f"/api/projects/{project['id']}/operations", json={"kind": "plan",
+                                                                         "options": {"agent": False}})
+    assert again.status_code == 202
+
+
+def test_the_event_stream_replays_from_since_and_ends_with_the_operation(client, project, slow):
+    op = client.post(f"/api/projects/{project['id']}/operations", json={"kind": "slow"}).json()
+    time.sleep(0.1)
+    client.post(f"/api/operations/{op['id']}/cancel")
+    wait(client, op["id"])
+
+    with client.stream("GET", f"/api/operations/{op['id']}/events?since=2") as response:
+        events = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")]
+
+    assert events[0]["seq"] == 2
+    assert [e["seq"] for e in events] == list(range(2, 2 + len(events)))
+    assert events[-1]["kind"] == "finished" and events[-1]["data"]["status"] == "cancelled"
+
+
+def test_a_failing_operation_reports_the_error_and_frees_the_project(client, project, monkeypatch):
+    def broken(ws, repo, options, progress):
+        raise RuntimeError("maven is not installed")
+
+    monkeypatch.setitem(server.OPERATIONS, "broken", broken)
+    op = client.post(f"/api/projects/{project['id']}/operations", json={"kind": "broken"}).json()
+
+    done = wait(client, op["id"])
+
+    assert done["status"] == "failed" and done["error"] == "RuntimeError: maven is not installed"
+    assert client.get("/api/projects").json()[0]["running"] is None
+
+
+def test_unknown_operations_and_projects_are_refused(client, project):
+    assert client.post(f"/api/projects/{project['id']}/operations", json={"kind": "deploy"}).status_code == 400
+    assert client.post("/api/projects/nope/operations", json={"kind": "plan"}).status_code == 404
+    assert client.get("/api/operations/nope").status_code == 404
