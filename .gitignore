@@ -9,3 +9,6 @@ spikes/
 *.egg-info/
 benchmark/runs/
 benchmark/*.log
+
+app/node_modules/
+orchestrator/atg/web/

@@ -195,3 +195,91 @@ def test_unknown_operations_and_projects_are_refused(client, project):
     assert client.post(f"/api/projects/{project['id']}/operations", json={"kind": "deploy"}).status_code == 400
     assert client.post("/api/projects/nope/operations", json={"kind": "plan"}).status_code == 404
     assert client.get("/api/operations/nope").status_code == 404
+
+
+# --- plan review, acceptance, secrets ------------------------------------------------------------
+
+def test_the_plan_view_groups_scenarios_by_tag_and_scenarios_can_be_excluded(client, project):
+    view = client.get(f"/api/projects/{project['id']}/plan").json()
+
+    assert [t["tag"] for t in view["tags"]] == ["pet", "store", "user"]
+    assert view["roles"] == ["user"] and view["default_role"] == "user"
+    scenario = view["tags"][0]["endpoints"][0]["scenarios"][0]
+    assert scenario["status"] == "planned"
+
+    excluded = client.patch(f"/api/projects/{project['id']}/scenarios/{scenario['id']}", json={"status": "excluded"})
+    assert excluded.json() == {"id": scenario["id"], "status": "excluded"}
+    assert client.patch(f"/api/projects/{project['id']}/scenarios/{scenario['id']}",
+                        json={"status": "implemented"}).status_code == 400
+    assert client.patch(f"/api/projects/{project['id']}/scenarios/SCN-99999",
+                        json={"status": "planned"}).status_code == 404
+
+
+def test_confirmed_permissions_become_auth_scenarios_at_once(client, project):
+    cells = [{"role": "user", "endpoint": "DELETE /pet/{}", "allowed": False}]
+
+    result = client.put(f"/api/projects/{project['id']}/permissions", json={"cells": cells}).json()
+
+    assert result["confirmed"] == 1 and result["added"] >= 1
+    view = client.get(f"/api/projects/{project['id']}/plan").json()
+    cell = next(p for p in view["permissions"] if p["endpoint_key"] == "DELETE /pet/{}")
+    assert (cell["allowed"], cell["confirmed"], cell["reason"]) == (False, True, "set in review")
+    assert client.put(f"/api/projects/{project['id']}/permissions",
+                      json={"cells": [{"role": "root", "endpoint": "DELETE /pet/{}"}]}).status_code == 400
+
+
+def git(folder, *args):
+    import subprocess
+    return subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True, check=True).stdout
+
+
+def test_generated_work_is_listed_and_accepted_into_the_projects_own_branch(client, project):
+    tests = Path(project["path"]) / "tests"
+    base = git(tests, "branch", "--show-current").strip()
+    assert client.get(f"/api/projects/{project['id']}/work").json()["pending"] is False
+
+    git(tests, "checkout", "-q", "-b", "gen/20261206-pet")
+    (tests / "PetTest.java").write_text("class PetTest {}\n", encoding="utf-8")
+    git(tests, "add", "-A")
+    git(tests, "commit", "-q", "-m", "Generate pet tests")
+    git(tests, "checkout", "-q", "-b", "ci/20261206")
+    (tests / "Jenkinsfile").write_text("pipeline {}\n", encoding="utf-8")
+    git(tests, "add", "-A")
+    git(tests, "commit", "-q", "-m", "Add CI files")
+
+    work = client.get(f"/api/projects/{project['id']}/work").json()
+    assert work["pending"] and work["base"] == base and work["branch"] == "ci/20261206"
+    assert [c["subject"] for c in work["commits"]] == ["Generate pet tests", "Add CI files"]
+    assert {f["path"] for f in work["files"]} == {"PetTest.java", "Jenkinsfile"}
+
+    accepted = client.post(f"/api/projects/{project['id']}/work/accept").json()
+
+    assert accepted["merged_into"] == base and set(accepted["branches"]) == {"gen/20261206-pet", "ci/20261206"}
+    assert git(tests, "branch", "--show-current").strip() == base
+    assert (tests / "PetTest.java").exists() and git(tests, "branch", "--list", "gen/*", "ci/*") == ""
+    assert client.post(f"/api/projects/{project['id']}/work/accept").status_code == 409
+
+
+class MemorySecrets:
+    def __init__(self):
+        self.values = {}
+
+    def get(self, name):
+        return self.values.get(name)
+
+    def set(self, name, value):
+        if value:
+            self.values[name] = value
+        else:
+            self.values.pop(name, None)
+
+
+def test_the_ai_key_goes_to_the_credential_store_and_is_never_returned(client, workspace):
+    workspace.secrets = MemorySecrets()
+
+    assert client.get("/api/secrets").json() == {"anthropic": False}
+    assert client.put("/api/secrets/anthropic", json={"value": " sk-ant-123 "}).json() == {"anthropic": True}
+    assert workspace.secrets.values == {"anthropic": "sk-ant-123"}
+    assert "sk-ant" not in client.get("/api/secrets").text
+    assert client.put("/api/secrets/anthropic", json={"value": ""}).json() == {"anthropic": False}
+    assert client.put("/api/secrets/github", json={"value": "x"}).status_code == 404

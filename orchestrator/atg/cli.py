@@ -109,12 +109,21 @@ def main(argv: list[str] | None = None) -> int:
     serve_parser.add_argument("--projects", default=str(Path.home() / "SpecStrike"),
                               help="Where new projects go (default: ~/SpecStrike)")
     serve_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
+    app_parser = commands.add_parser("app", help="Open the SpecStrike desktop app")
+    app_parser.add_argument("--home", default=str(Path.home() / ".specstrike"))
+    app_parser.add_argument("--projects", default=str(Path.home() / "SpecStrike"))
+    app_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
     report_parser = commands.add_parser("report", help="Write coverage, last run, spec drift and agent notes as Markdown")
     report_parser.add_argument("--out", default="atg-report.md", help="Markdown file (default: atg-report.md)")
     report_parser.add_argument("--run", type=int, dest="run_id", help="Run to report (default: the latest)")
     args = parser.parse_args(argv)
     if args.command == "benchmark":
         return benchmark(args)
+    if args.command == "app":
+        from atg.server import app_window
+
+        app_window(Path(args.home), Path(args.projects), Path(args.template))
+        return 0
     if args.command == "serve":
         from atg.server import serve
 

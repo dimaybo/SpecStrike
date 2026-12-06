@@ -20,10 +20,11 @@ from typing import Any, Callable
 
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from atg.adapters import PROVIDERS, make_adapters
 from atg.ci import ci
-from atg.generate import generate
+from atg.generate import generate, git
 from atg.init import (HttpProber, InitError, ScriptedPrompter, default_base_url, detect_auth, init,
                       project_default_role, project_roles)
 from atg.login import find_login_endpoints
@@ -39,6 +40,12 @@ from atg.sync import sync
 DB = "atg.db"
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 DEFAULT_SETTINGS = {"provider": "sdk"}
+WEB = Path(__file__).parent / "web"
+"""The built wizard UI (`app/` builds into it)."""
+KEYRING_SERVICE = "SpecStrike"
+SECRET_NAMES = ("anthropic",)
+WORK_PREFIXES = ("gen/", "fix/", "ci/")
+"""Branches the tool writes; a person accepts them into the project's own branch."""
 
 
 @dataclass
@@ -74,6 +81,7 @@ class Workspace:
         self.running: dict[str, str] = {}
         """Project ID -> its running operation's ID."""
         self.lock = threading.Lock()
+        self.secrets = Secrets()
 
     # --- projects ---------------------------------------------------------------------
 
@@ -201,7 +209,114 @@ class Workspace:
         return self.operations[op_id]
 
     def adapters(self, repo, progress: Progress, fix: bool = True):
-        return self.make_adapters(self.settings()["provider"], self.template, fix=fix, progress=progress)
+        provider, extra = self.settings()["provider"], {}
+        if provider == "anthropic" and self.secrets.get("anthropic"):
+            import anthropic
+
+            extra["anthropic_client"] = anthropic.Anthropic(api_key=self.secrets.get("anthropic"))
+        return self.make_adapters(provider, self.template, fix=fix, progress=progress, **extra)
+
+    # --- plan review ----------------------------------------------------------------------
+
+    def plan_view(self, pid: str) -> dict:
+        repo = SqliteRepository(self.folder(pid) / DB)
+        try:
+            endpoints = [e for e in repo.endpoints() if e.status != "removed"]
+            scenarios: dict[str, list] = {}
+            for s in repo.scenarios():
+                if s.status != "retired":
+                    scenarios.setdefault(s.endpoint_key, []).append(plain(s))
+            tags: dict[str, list] = {}
+            for e in sorted(endpoints, key=lambda e: e.key.split(" ", 1)[1] + e.key):
+                tags.setdefault(e.tag, []).append({"key": e.key, "status": e.status,
+                                                    "summary": e.definition.get("summary") or "",
+                                                    "scenarios": scenarios.get(e.key, [])})
+            project = Path(repo.setting("project"))
+            return {"tags": [{"tag": t, "endpoints": eps} for t, eps in sorted(tags.items())],
+                    "roles": project_roles(project),
+                    "default_role": project_default_role(project, repo.setting("env")),
+                    "permissions": [plain(c) for c in repo.permissions()]}
+        finally:
+            repo.close()
+
+    def set_scenario(self, pid: str, scenario_id: str, status: str) -> dict:
+        if status not in ("planned", "excluded"):
+            raise HTTPException(400, "status must be planned or excluded")
+        self._idle(pid)
+        repo = SqliteRepository(self.folder(pid) / DB)
+        try:
+            current = next((s for s in repo.scenarios() if s.id == scenario_id), None)
+            if current is None:
+                raise HTTPException(404, f"no scenario {scenario_id}")
+            if current.status not in ("planned", "excluded"):
+                raise HTTPException(409, f"{scenario_id} is {current.status}; only planned scenarios can be "
+                                         "excluded or brought back")
+            repo.set_scenario_status(scenario_id, status)
+            return {"id": scenario_id, "status": status}
+        finally:
+            repo.close()
+
+    def confirm_permissions(self, pid: str, cells: list[dict]) -> dict:
+        """The person's decisions in the matrix; the `auth` scenarios follow at once (a plan without the agent)."""
+        self._idle(pid)
+        repo = SqliteRepository(self.folder(pid) / DB)
+        try:
+            keys = {e.key for e in repo.endpoints()}
+            project = Path(repo.setting("project"))
+            roles = project_roles(project)
+            decided = []
+            for cell in cells:
+                if cell.get("role") not in roles or cell.get("endpoint") not in keys:
+                    raise HTTPException(400, f"unknown role or endpoint in {cell}")
+                decided.append((cell["role"], cell["endpoint"], bool(cell.get("allowed")), "set in review"))
+            repo.confirm_cells(decided)
+            report = plan(repo, None, roles, project_default_role(project, repo.setting("env")))
+            return {"confirmed": len(decided), "added": len(report.added), "retired": len(report.retired)}
+        finally:
+            repo.close()
+
+    def _idle(self, pid: str) -> None:
+        if pid in self.running:
+            raise HTTPException(409, f"{self.operations[self.running[pid]].kind} is still running in this project")
+
+    # --- generated work waiting for acceptance --------------------------------------------------
+
+    def work(self, pid: str) -> dict:
+        project = self._tests_folder(pid)
+        branch = git(project, "branch", "--show-current").strip()
+        base = _base_branch(project)
+        if not branch.startswith(WORK_PREFIXES) or base is None:
+            return {"branch": branch, "base": base, "pending": False, "commits": [], "files": []}
+        commits = [line.split("\t", 1) for line in
+                   git(project, "log", "--reverse", "--format=%h\t%s", f"{base}..HEAD").splitlines()]
+        files = [line.split("\t") for line in git(project, "diff", "--numstat", f"{base}...HEAD").splitlines()]
+        return {"branch": branch, "base": base, "pending": bool(commits), "path": str(project),
+                "commits": [{"sha": c[0], "subject": c[1]} for c in commits],
+                "files": [{"path": f[2], "added": f[0], "removed": f[1]} for f in files]}
+
+    def accept(self, pid: str) -> dict:
+        """Merge the tool's branch (and the branches it stacked on) into the project's own branch."""
+        self._idle(pid)
+        project = self._tests_folder(pid)
+        current = self.work(pid)
+        if not current["pending"]:
+            raise HTTPException(409, "nothing waits for acceptance")
+        if git(project, "status", "--porcelain").strip():
+            raise HTTPException(409, "the project has uncommitted changes; commit or discard them first")
+        git(project, "checkout", "-q", current["base"])
+        git(project, "merge", "-q", "--no-ff", current["branch"], "-m", f"Accept {current['branch']}")
+        merged = [b for b in git(project, "branch", "--format=%(refname:short)", "--merged", "HEAD").split()
+                  if b.startswith(WORK_PREFIXES)]
+        for name in merged:
+            git(project, "branch", "-q", "-d", name)
+        return {"merged_into": current["base"], "branches": merged, "commits": len(current["commits"])}
+
+    def _tests_folder(self, pid: str) -> Path:
+        repo = SqliteRepository(self.folder(pid) / DB)
+        try:
+            return Path(repo.setting("project"))
+        finally:
+            repo.close()
 
 
 # --- the operations ---------------------------------------------------------------------------
@@ -241,6 +356,34 @@ OPERATIONS: dict[str, Callable] = {"sync": _sync, "plan": _plan, "generate": _ge
 
 
 # --- helpers -------------------------------------------------------------------------------------
+
+class Secrets:
+    """AI keys in the OS credential store (Windows Credential Manager), never in files."""
+
+    def get(self, name: str) -> str | None:
+        import keyring
+
+        return keyring.get_password(KEYRING_SERVICE, name)
+
+    def set(self, name: str, value: str | None) -> None:
+        import keyring
+        from keyring.errors import PasswordDeleteError
+
+        if value:
+            keyring.set_password(KEYRING_SERVICE, name, value)
+        else:
+            try:
+                keyring.delete_password(KEYRING_SERVICE, name)
+            except PasswordDeleteError:
+                pass
+
+
+def _base_branch(project: Path) -> str | None:
+    """The project's own branch: the one `init` committed on, i.e. the oldest branch the tool did not write."""
+    names = git(project, "for-each-ref", "--sort=creatordate", "--format=%(refname:short)", "refs/heads").split()
+    own = [n for n in names if not n.startswith(WORK_PREFIXES)]
+    return own[0] if own else None
+
 
 def project_id(folder: Path) -> str:
     return hashlib.sha1(str(Path(folder).resolve()).lower().encode()).hexdigest()[:10]
@@ -340,6 +483,37 @@ def create_app(workspace: Workspace, token: str | None = None) -> FastAPI:
     def summary(pid: str):
         return workspace.summary(pid)
 
+    @app.get("/api/projects/{pid}/plan")
+    def plan_view(pid: str):
+        return workspace.plan_view(pid)
+
+    @app.patch("/api/projects/{pid}/scenarios/{scenario_id}")
+    def set_scenario(pid: str, scenario_id: str, body: dict = Body(...)):
+        return workspace.set_scenario(pid, scenario_id, str(body.get("status")))
+
+    @app.put("/api/projects/{pid}/permissions")
+    def permissions(pid: str, body: dict = Body(...)):
+        return workspace.confirm_permissions(pid, list(body.get("cells") or []))
+
+    @app.get("/api/projects/{pid}/work")
+    def work(pid: str):
+        return workspace.work(pid)
+
+    @app.post("/api/projects/{pid}/work/accept")
+    def accept(pid: str):
+        return workspace.accept(pid)
+
+    @app.get("/api/secrets")
+    def secret_status():
+        return {name: bool(workspace.secrets.get(name)) for name in SECRET_NAMES}
+
+    @app.put("/api/secrets/{name}")
+    def set_secret(name: str, body: dict = Body(...)):
+        if name not in SECRET_NAMES:
+            raise HTTPException(404, f"no secret {name}")
+        workspace.secrets.set(name, str(body.get("value") or "").strip() or None)
+        return {name: bool(workspace.secrets.get(name))}
+
     @app.post("/api/projects/{pid}/operations", status_code=202)
     def start(pid: str, body: dict = Body(...)):
         return workspace.start(pid, str(body.get("kind")), body.get("options") or {}).view()
@@ -372,6 +546,8 @@ def create_app(workspace: Workspace, token: str | None = None) -> FastAPI:
                     return
         return StreamingResponse(stream(), media_type="text/event-stream")
 
+    if (WEB / "index.html").exists():
+        app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
     return app
 
 
@@ -379,5 +555,50 @@ def serve(home: Path, projects_root: Path, template: Path, port: int) -> None:
     import uvicorn
 
     app = create_app(Workspace(home, projects_root, template))
-    print(f"SpecStrike server: http://127.0.0.1:{port}/  token {app.state.token}", flush=True)
+    print(f"SpecStrike server: http://127.0.0.1:{port}/#token={app.state.token}", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
+class WindowApi:
+    """What the page can ask the desktop window for (`window.pywebview.api`): native file pickers."""
+
+    def __init__(self):
+        self.window = None
+
+    def pick_file(self) -> str | None:
+        import webview
+
+        chosen = self.window.create_file_dialog(webview.FileDialog.OPEN, file_types=(
+            "OpenAPI / Swagger (*.json;*.yaml;*.yml)", "All files (*.*)"))
+        return chosen[0] if chosen else None
+
+    def pick_folder(self) -> str | None:
+        import webview
+
+        chosen = self.window.create_file_dialog(webview.FileDialog.FOLDER)
+        return chosen[0] if chosen else None
+
+
+def app_window(home: Path, projects_root: Path, template: Path, port: int = 0) -> None:
+    """The desktop app: the server on a free local port, in a native window."""
+    import socket
+
+    import uvicorn
+    import webview
+
+    if not (WEB / "index.html").exists():
+        raise SystemExit(f"the UI is not built: run `npm run build` in app/ (it writes {WEB})")
+    if not port:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+    app = create_app(Workspace(home, projects_root, template))
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    threading.Thread(target=server.run, daemon=True, name="atg-server").start()
+    while not server.started:
+        time.sleep(0.05)
+    api = WindowApi()
+    api.window = webview.create_window("SpecStrike", f"http://127.0.0.1:{port}/#token={app.state.token}",
+                                       js_api=api, width=1280, height=860, min_size=(960, 640))
+    webview.start()
+    server.should_exit = True
