@@ -125,3 +125,14 @@ export function OperationLog({ op, events, onCancel }: {
     </div>
   );
 }
+
+/** Opens a native file or folder picker; a failure is shown instead of the click doing nothing. */
+export async function pick(open: () => Promise<string | null> | undefined,
+                           onError: (message: string) => void): Promise<string | null> {
+  try {
+    return (await open()) ?? null;
+  } catch (error) {
+    onError(`The file picker failed: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  }
+}

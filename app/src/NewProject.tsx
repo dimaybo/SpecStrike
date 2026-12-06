@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, AuthScheme, Project, RolesDocument, SpecPreview, windowApi } from "./api";
-import { Field, Notice } from "./components";
+import { Field, Notice, pick } from "./components";
 
 export const NEW_STEPS = ["Spec", "Project", "Environment", "Auth & roles", "AI"];
 
@@ -76,11 +76,11 @@ export function NewProject({ step, setStep, onCreated }: {
   };
 
   const browseSpec = async () => {
-    const chosen = await windowApi()?.pick_file();
+    const chosen = await pick(() => windowApi()?.pick_file(), setError);
     if (chosen) setSource(chosen);
   };
   const browseFolder = async () => {
-    const chosen = await windowApi()?.pick_folder();
+    const chosen = await pick(() => windowApi()?.pick_folder(), setError);
     if (chosen) setFolder(chosen);
   };
 

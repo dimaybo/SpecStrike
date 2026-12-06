@@ -635,6 +635,10 @@ def serve(home: Path, projects_root: Path, template: Path, port: int) -> None:
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 
+SPEC_FILE_TYPES = ("OpenAPI or Swagger (*.json;*.yaml;*.yml)", "All files (*.*)")
+"""pywebview accepts only letters, digits and spaces before the parentheses."""
+
+
 class WindowApi:
     """What the page can ask the desktop window for (`window.pywebview.api`): native file pickers."""
 
@@ -645,8 +649,7 @@ class WindowApi:
     def pick_file(self) -> str | None:
         import webview
 
-        chosen = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=(
-            "OpenAPI / Swagger (*.json;*.yaml;*.yml)", "All files (*.*)"))
+        chosen = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=SPEC_FILE_TYPES)
         return chosen[0] if chosen else None
 
     def pick_folder(self) -> str | None:

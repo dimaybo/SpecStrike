@@ -326,3 +326,11 @@ def test_tools_install_runs_once_in_the_background_and_reports(client, workspace
     assert done["status"] == "done" and done["result"]["git"]["source"] == "app"
     assert [e["kind"] for e in done["events"]] == ["tool_started", "tool_finished", "finished"]
     assert client.get("/api/toolchain").json()["installing"] is None
+
+
+def test_the_spec_picker_filters_are_valid_for_pywebview():
+    from webview.util import parse_file_type
+
+    from atg.server import SPEC_FILE_TYPES
+
+    assert [parse_file_type(f)[0] for f in SPEC_FILE_TYPES] == ["OpenAPI or Swagger", "All files"]

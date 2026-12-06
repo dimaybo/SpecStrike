@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, currentRoute, Project, ProjectSummary, windowApi } from "./api";
-import { Notice } from "./components";
+import { Notice, pick } from "./components";
 import { NEW_STEPS, NewProject } from "./NewProject";
 import { SetupCard, VersionBadge } from "./Setup";
 import { AcceptStep, CiStep, Dashboard, GenerateStep, PlanStep, PROJECT_STEPS, RunStep } from "./ProjectSteps";
@@ -117,7 +117,7 @@ function Home({ open, create }: { open: (id: string, step?: number) => void; cre
     }
   };
   const browse = async () => {
-    const chosen = await windowApi()?.pick_folder();
+    const chosen = await pick(() => windowApi()?.pick_folder(), setError);
     if (chosen) openFolder(chosen);
   };
 
