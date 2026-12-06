@@ -14,7 +14,8 @@ from pathlib import Path
 
 from atg.agent import Agent
 from atg.build import Build
-from atg.generate import MAX_BUILD_OUTPUT, file_hashes, git, work_branch
+from atg.generate import (MAX_BUILD_OUTPUT, commit_work, discard_work, file_hashes, git, tracked_changes,
+                          uncommitted_message, untracked, work_branch)
 from atg.results import RunResults
 from atg.progress import NO_PROGRESS, Cancelled, Progress
 
@@ -64,8 +65,9 @@ def fix(project: Path, cases: list[FixCase], baseline: RunResults, runner, agent
     if not cases:
         return report
     project = Path(project)
-    if git(project, "status", "--porcelain").strip():
-        report.skipped = "the project has uncommitted changes; commit or stash them, then run again"
+    changes = tracked_changes(project)
+    if changes:
+        report.skipped = uncommitted_message(changes, "commit or stash them, then run again")
         return report
 
     by_tag: dict[str, list[FixCase]] = {}
@@ -77,12 +79,12 @@ def fix(project: Path, cases: list[FixCase], baseline: RunResults, runner, agent
     for tag, tag_cases in sorted(by_tag.items()):
         progress.check()
         progress.event("tag_started", step="fix", tag=tag, cases=len(tag_cases))
+        before = untracked(project)
         try:
             outcomes, cost = _fix_tag(project, tag, tag_cases, baseline, runner, agent, build, system_prompt,
-                                      core, definitions)
+                                      core, definitions, before)
         except Cancelled:
-            git(project, "reset", "--hard", "HEAD")
-            git(project, "clean", "-fd")
+            discard_work(project, before)
             progress.event("tag_discarded", step="fix", tag=tag)
             raise
         progress.event("tag_finished", step="fix", tag=tag, cost_usd=cost,
@@ -92,15 +94,15 @@ def fix(project: Path, cases: list[FixCase], baseline: RunResults, runner, agent
     return report
 
 
-def _fix_tag(project, tag, cases, baseline, runner, agent, build, system_prompt, core, definitions):
+def _fix_tag(project, tag, cases, baseline, runner, agent, build, system_prompt, core, definitions,
+             before: set[str] = frozenset()):
     core_before = file_hashes(project, core)
     session = agent.start(system_prompt, project)
     answer = session.run(fix_input(project, tag, cases, definitions))
     cost, texts = answer.cost_usd, [answer.text]
 
     def drop(outcome: str, detail: str):
-        git(project, "reset", "--hard", "HEAD")
-        git(project, "clean", "-fd")
+        discard_work(project, before)
         return {case.id: (outcome, detail) for case in cases}, cost
 
     if file_hashes(project, core) != core_before:
@@ -144,13 +146,11 @@ def _fix_tag(project, tag, cases, baseline, runner, agent, build, system_prompt,
                                               f"{_first_line(failed.message) or failed.exception or failed.status}")
 
     if any(outcome == "fixed" for outcome, _ in outcomes.values()):
-        git(project, "add", "-A")
         lines = [f"- {case_id}: {detail}" for case_id, (outcome, detail) in sorted(outcomes.items())
                  if outcome == "fixed"]
-        git(project, "commit", "-q", "-m", f"Fix {tag} tests\n\n" + "\n".join(lines))
+        commit_work(project, before, f"Fix {tag} tests\n\n" + "\n".join(lines))
     else:
-        git(project, "reset", "--hard", "HEAD")
-        git(project, "clean", "-fd")
+        discard_work(project, before)
     return outcomes, cost
 
 

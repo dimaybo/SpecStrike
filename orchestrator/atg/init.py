@@ -202,7 +202,8 @@ def _environment(prompter: Prompter, prober: Prober, project: Path, document: di
     resources.mkdir(parents=True, exist_ok=True)
     (resources / f"{env}.properties").write_text(_config(base_url, auth), encoding="utf-8")
     (resources / f"credentials-{env}.properties").write_text(_credentials(auth), encoding="utf-8")
-    git(project, "add", "-A")
+    git(project, "add", "--", (RESOURCES / f"{env}.properties").as_posix(),
+        (RESOURCES / f"credentials-{env}.properties").as_posix())
     git(project, "commit", "-q", "--allow-empty", "-m", f"Configure {env} environment")
 
 

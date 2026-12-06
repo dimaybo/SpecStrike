@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from atg.generate import git
+from atg.generate import git, tracked_changes, uncommitted_message
 
 TARGETS = ("docker", "jenkins", "github", "gitlab")
 DEFAULT_TARGETS = ("docker", "jenkins", "github")
@@ -56,8 +56,9 @@ def ci(project: Path, targets: tuple[str, ...] = DEFAULT_TARGETS, default_env: s
     envs = environments(project)
     if not envs:
         raise CiError(f"{project} has no environment config in {RESOURCES.as_posix()}; run atg init first")
-    if git(project, "status", "--porcelain").strip():
-        raise CiError("the project has uncommitted changes; commit or stash them, then run again")
+    changes = tracked_changes(project)
+    if changes:
+        raise CiError(uncommitted_message(changes, "commit or stash them, then run again"))
     env = default_env or ("qa" if "qa" in envs else envs[0])
     if env not in envs:
         raise CiError(f"no environment {env}; the project has {', '.join(envs)}")
@@ -79,7 +80,7 @@ def ci(project: Path, targets: tuple[str, ...] = DEFAULT_TARGETS, default_env: s
         path.write_text(content, encoding="utf-8", newline="\n")
         report.written.append(name)
     if report.written:
-        git(project, "add", "-A")
+        git(project, "add", "--", *report.written)
         git(project, "commit", "-q", "-m", "Add CI files\n\n" + "\n".join(report.written))
     else:
         git(project, "checkout", "-q", "-")

@@ -32,7 +32,7 @@ from atg.console import hide_child_consoles
 from atg.paths import FROZEN
 from atg.browser import test_detail, test_list
 from atg.ci import ci
-from atg.generate import generate, git
+from atg.generate import generate, git, tracked_changes, uncommitted_message
 from atg.init import (HttpProber, InitError, ScriptedPrompter, default_base_url, detect_auth, init,
                       project_default_role, project_roles)
 from atg.login import find_login_endpoints
@@ -378,8 +378,9 @@ class Workspace:
         current = self.work(pid)
         if not current["pending"]:
             raise HTTPException(409, "nothing waits for acceptance")
-        if git(project, "status", "--porcelain").strip():
-            raise HTTPException(409, "the project has uncommitted changes; commit or discard them first")
+        changes = tracked_changes(project)
+        if changes:
+            raise HTTPException(409, uncommitted_message(changes, "commit or discard them first"))
         git(project, "checkout", "-q", current["base"])
         git(project, "merge", "-q", "--no-ff", current["branch"], "-m", f"Accept {current['branch']}")
         merged = [b for b in git(project, "branch", "--format=%(refname:short)", "--merged", "HEAD").split()

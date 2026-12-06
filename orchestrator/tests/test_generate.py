@@ -304,3 +304,48 @@ def test_work_branches_are_valid_git_names_whatever_the_tags(tmp_path):
     assert work_branch("gen", ["user.lock", "Ünïcode tag"], now) == "gen/20261206-134922-user-lock-n-code-tag"
     for name in [work_branch("gen", tags, now), work_branch("gen", ["user.lock", "a b", "c/d"], now)]:
         assert subprocess.run(["git", "check-ref-format", "--branch", name], capture_output=True).returncode == 0, name
+
+
+def _repo(tmp_path):
+    from atg.generate import git
+    project = tmp_path / "p"
+    (project / "src").mkdir(parents=True)
+    (project / "src" / "A.java").write_text("class A {}\n", encoding="utf-8")
+    git(project, "init", "-q")
+    git(project, "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A")
+    git(project, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
+    git(project, "config", "user.name", "t")
+    git(project, "config", "user.email", "t@t")
+    (project / ".idea").mkdir()
+    (project / ".idea" / "workspace.xml").write_text("<ide/>", encoding="utf-8")  # the person's, untracked
+    return project
+
+
+def test_untracked_files_are_not_changes_and_survive_a_discard(tmp_path):
+    from atg.generate import discard_work, tracked_changes, untracked
+    project = _repo(tmp_path)
+    assert tracked_changes(project) == []
+
+    before = untracked(project)
+    (project / "src" / "A.java").write_text("class A { broken }\n", encoding="utf-8")
+    (project / "src" / "pet").mkdir()
+    (project / "src" / "pet" / "PetTest.java").write_text("class PetTest {}\n", encoding="utf-8")
+    assert tracked_changes(project) == ["src/A.java"]
+
+    discard_work(project, before)
+
+    assert (project / ".idea" / "workspace.xml").exists()
+    assert not (project / "src" / "pet").exists()
+    assert (project / "src" / "A.java").read_text(encoding="utf-8") == "class A {}\n"
+
+
+def test_the_tools_commit_leaves_the_persons_untracked_files_out(tmp_path):
+    from atg.generate import commit_work, git, untracked
+    project = _repo(tmp_path)
+    before = untracked(project)
+    (project / "src" / "PetTest.java").write_text("class PetTest {}\n", encoding="utf-8")
+
+    commit_work(project, before, "Generate pet tests")
+
+    committed = git(project, "show", "--name-only", "--format=", "HEAD").split()
+    assert committed == ["src/PetTest.java"] and untracked(project) == {".idea/workspace.xml"}

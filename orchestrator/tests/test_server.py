@@ -372,3 +372,21 @@ def test_ai_cost_is_kept_per_step_even_when_the_operation_fails(client, project,
     usage = client.get(f"/api/projects/{project['id']}").json()["ai_usage"]
 
     assert usage == {"generate": 0.65, "diagnose": 0.05}
+
+
+def test_accept_ignores_untracked_files_and_names_real_changes(client, project):
+    tests = Path(project["path"]) / "tests"
+    git(tests, "checkout", "-q", "-b", "gen/20261206-pet")
+    (tests / "PetTest.java").write_text("class PetTest {}\n", encoding="utf-8")
+    git(tests, "add", "-A")
+    git(tests, "commit", "-q", "-m", "Generate pet tests")
+    (tests / ".idea").mkdir()
+    (tests / ".idea" / "misc.xml").write_text("<ide/>", encoding="utf-8")
+    (tests / "pom.xml").write_text((tests / "pom.xml").read_text(encoding="utf-8") + "<!-- edit -->\n", encoding="utf-8")
+
+    blocked = client.post(f"/api/projects/{project['id']}/work/accept")
+    assert blocked.status_code == 409 and "(pom.xml)" in blocked.json()["detail"]
+
+    git(tests, "checkout", "-q", "--", "pom.xml")
+    assert client.post(f"/api/projects/{project['id']}/work/accept").status_code == 200
+    assert (tests / ".idea" / "misc.xml").exists() and (tests / "PetTest.java").exists()

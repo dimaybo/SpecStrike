@@ -69,12 +69,12 @@ def generate(repo: SqliteRepository, project: Path, template: Path, system_promp
                                [d for d in dependencies if d.endpoint_key in {e.key for e in tag_endpoints}])
         progress.event("tag_started", step="generate", tag=tag, endpoints=len(tag_endpoints),
                        scenarios=sum(len(group) for group in scenarios.values()))
+        before = untracked(project)
         try:
             result = _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt,
-                              agent, build, core)
+                              agent, build, core, before)
         except Cancelled:
-            git(project, "reset", "--hard", "HEAD")
-            git(project, "clean", "-fd")
+            discard_work(project, before)
             progress.event("tag_discarded", step="generate", tag=tag)
             raise
         progress.event("tag_finished", step="generate", tag=tag, status=result.status, reason=result.reason,
@@ -83,7 +83,8 @@ def generate(repo: SqliteRepository, project: Path, template: Path, system_promp
     return report
 
 
-def _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt, agent, build, core_files) -> TagResult:
+def _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt, agent, build, core_files,
+             before: set[str] = frozenset()) -> TagResult:
     core_before = file_hashes(project, core_files)
     session = agent.start(system_prompt, project)
     outcome = session.run(prompt)
@@ -91,8 +92,7 @@ def _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt
     texts = [outcome.text]
 
     def fail(reason: str) -> TagResult:
-        git(project, "reset", "--hard", "HEAD")
-        git(project, "clean", "-fd")
+        discard_work(project, before)
         return TagResult(tag=tag, status="failed", reason=reason, cost_usd=cost)
 
     if file_hashes(project, core_files) != core_before:
@@ -134,10 +134,9 @@ def _run_tag(repo, project, tag, tag_endpoints, scenarios, prompt, system_prompt
 
     repo.replace_notes(tag, agent_report.core_requests, agent_report.spec_doubts)
 
-    git(project, "add", "-A")
     message = f"Generate {tag} tests\n\n" + "\n".join(
         f"{i} -> {agent_report.scenarios[i]}" for i in implemented)
-    git(project, "commit", "-q", "--allow-empty", "-m", message)
+    commit_work(project, before, message, allow_empty=True)
     return TagResult(tag=tag, status="ok", implemented=implemented, skipped=agent_report.skipped,
                      core_requests=agent_report.core_requests, spec_doubts=agent_report.spec_doubts,
                      cost_usd=cost, compiled_first_try=first_try)
@@ -249,6 +248,51 @@ def work_branch(prefix: str, tags: list[str], now: datetime | None = None) -> st
     name = "-".join(slugs)[:60].rstrip("-")
     stamp = f"{now or datetime.now():%Y%m%d-%H%M%S}"
     return f"{prefix}/{stamp}-{name}" if name else f"{prefix}/{stamp}"
+
+
+def tracked_changes(project: Path) -> list[str]:
+    """Changed, added or deleted tracked files. Untracked files, such as an IDE's `.idea/`, don't count:
+    merging, branching and the tool's own commits leave them alone."""
+    lines = git(project, "status", "--porcelain", "--untracked-files=no").splitlines()
+    return [line[3:] for line in lines if line.strip()]
+
+
+def uncommitted_message(changes: list[str], then: str) -> str:
+    shown = ", ".join(changes[:5]) + (f" and {len(changes) - 5} more" if len(changes) > 5 else "")
+    return f"the project has uncommitted changes ({shown}); {then}"
+
+
+def untracked(project: Path) -> set[str]:
+    """Untracked files that .gitignore does not hide, relative to the project."""
+    return set(git(project, "ls-files", "--others", "--exclude-standard", "-z").split("\0")) - {""}
+
+
+def commit_work(project: Path, before: set[str], message: str, allow_empty: bool = False) -> None:
+    """Commits what the tool changed: tracked files, plus files that were not there before it started."""
+    git(project, "add", "-u")
+    for chunk in _chunks(sorted(untracked(project) - before)):
+        git(project, "add", "--", *chunk)
+    git(project, "commit", "-q", *(["--allow-empty"] if allow_empty else []), "-m", message)
+
+
+def discard_work(project: Path, before: set[str]) -> None:
+    """Undoes the tool's uncommitted work; untracked files that were there before it started stay."""
+    git(project, "reset", "-q", "--hard", "HEAD")
+    for relative in sorted(untracked(project) - before):
+        path = project / relative
+        path.unlink(missing_ok=True)
+        for parent in path.parents:  # folders the session created and left empty
+            if parent == project or not parent.is_relative_to(project):
+                break
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+
+
+def _chunks(items: list[str], size: int = 100):
+    for start in range(0, len(items), size):
+        yield items[start:start + size]
 
 
 def git(project: Path, *args: str) -> str:
