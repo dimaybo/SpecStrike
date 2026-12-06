@@ -385,6 +385,12 @@ class SqliteRepository:
             self._db.executemany("INSERT INTO role_permissions VALUES (?, ?, ?, ?, 1)",
                                  [(r, e, int(a), reason) for r, e, a, reason in cells])
 
+    def confirm_cells(self, cells: list[tuple[str, str, bool, str]]) -> None:
+        """Set and confirm these (role, endpoint, allowed, reason) cells; other cells stay as they are."""
+        with self._db:
+            self._db.executemany("INSERT OR REPLACE INTO role_permissions VALUES (?, ?, ?, ?, 1)",
+                                 [(r, e, int(a), reason) for r, e, a, reason in cells])
+
     # --- runs ------------------------------------------------------------
 
     def start_run(self, project: str, git_commit: str | None) -> int:

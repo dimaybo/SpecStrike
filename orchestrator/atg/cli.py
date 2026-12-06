@@ -20,6 +20,7 @@ from atg.fix import fixer_prompt
 from atg.generate import core_files
 from atg.run import Fixing, RunReport, run
 from atg.repository import SqliteRepository
+from atg.roles import RolesError, apply_permissions, load_roles
 from atg.spec import SpecError
 from atg.sync import SyncReport, sync
 
@@ -36,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     init_parser.add_argument("--spec", help="Spec URL or file (asked when missing)")
     init_parser.add_argument("--env", help="Environment name; on an existing project, adds this environment")
     init_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
+    init_parser.add_argument("--roles", help="Roles file (JSON or YAML): test accounts per role, ${ENV} secrets "
+                                             "and permission rules, instead of the auth questions")
     sync_parser = commands.add_parser("sync", help="Parse the spec and mark endpoints new, stale or removed")
     sync_parser.add_argument("source", help="Spec URL or file (Swagger 2.0 / OpenAPI 3.x, JSON or YAML)")
     plan_parser = commands.add_parser(
@@ -105,7 +108,9 @@ def main(argv: list[str] | None = None) -> int:
                 print("error: no project; pass --project or run atg init first", file=sys.stderr)
                 return 2
         if args.command == "init":
-            init(ConsolePrompter(), repo, Path(args.template), HttpProber(), spec=args.spec, env=args.env)
+            roles_file = load_roles(Path(args.roles)) if args.roles else None
+            init(ConsolePrompter(), repo, Path(args.template), HttpProber(), spec=args.spec, env=args.env,
+                 roles_file=roles_file)
         elif args.command == "sync":
             print_sync_report(sync(args.source, repo))
         elif args.command == "plan":
@@ -114,6 +119,10 @@ def main(argv: list[str] | None = None) -> int:
                 settings = AgentSettings(model=args.model, effort=args.effort, max_turns=3,
                                          max_budget_usd=args.max_budget_usd, tools=())
                 planner = ClaudePlanner(Path(args.instructions).read_text(encoding="utf-8"), settings)
+            if repo.setting("roles_file"):
+                applied = apply_permissions(repo, load_roles(Path(repo.setting("roles_file"))))
+                if applied:
+                    print(f"roles file: {applied} role permissions set by its rules")
             project = repo.setting("project")
             roles = project_roles(Path(project)) if project else []
             default_role = project_default_role(Path(project), repo.setting("env")) if project else None
@@ -157,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     except (TestRunError, InitError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    except SpecError as error:
+    except (SpecError, RolesError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     finally:

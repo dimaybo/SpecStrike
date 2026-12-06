@@ -16,6 +16,7 @@ from atg.generate import create_project, git
 from atg.login import LoginEndpoint, find_login_endpoints
 from atg.plan import plan
 from atg.repository import SqliteRepository
+from atg.roles import FileAnswers, RolesError, RolesFile, apply_permissions, credential_answers, expand
 from atg.spec import parse_document, read_document
 from atg.sync import sync
 
@@ -146,10 +147,12 @@ def project_roles(project: Path) -> list[str]:
 # --- the wizard --------------------------------------------------------------------
 
 def init(prompter: Prompter, repo: SqliteRepository, template: Path, prober: Prober,
-         spec: str | None = None, env: str | None = None) -> None:
+         spec: str | None = None, env: str | None = None, roles_file: RolesFile | None = None) -> None:
     existing = repo.setting("project")
     if env and existing:
-        _environment(prompter, prober, Path(existing), read_document(repo.setting("spec")), repo.setting("spec"), env)
+        _environment(prompter, prober, Path(existing), read_document(repo.setting("spec")), repo.setting("spec"),
+                     env, roles_file)
+        _remember_permissions(prompter, repo, roles_file)
         return
 
     source = spec or prompter.ask("spec", "Spec URL or file (Swagger 2.0 / OpenAPI 3.x)")
@@ -167,22 +170,32 @@ def init(prompter: Prompter, repo: SqliteRepository, template: Path, prober: Pro
     env = env or prompter.ask("env", "Environment name", "qa")
 
     create_project(project, template)
-    _environment(prompter, prober, project, document, source, env)
+    _environment(prompter, prober, project, document, source, env, roles_file)
 
     repo.set_setting("project", str(project))
     repo.set_setting("env", env)
     repo.set_setting("spec", source)
     sync(source, repo)
+    _remember_permissions(prompter, repo, roles_file)
     report = plan(repo)
     prompter.say(f"Planned {len(report.added)} spec-derived scenarios for {len(report.planned_endpoints)} endpoints. "
                  "Next: atg plan (the agent adds scenarios, dependencies and role permissions), "
                  f"then atg generate (one tag at a time: atg generate --tag {tags[0] if tags else '<tag>'})")
 
 
+def _remember_permissions(prompter: Prompter, repo: SqliteRepository, roles_file: RolesFile | None) -> None:
+    """Apply the file's permission rules now and on every later `atg plan`."""
+    if roles_file is None or not roles_file.rules:
+        return
+    repo.set_setting("roles_file", str(Path(roles_file.path).resolve()))
+    count = apply_permissions(repo, roles_file)
+    prompter.say(f"Roles file: {count} role permissions confirmed by its rules.")
+
+
 def _environment(prompter: Prompter, prober: Prober, project: Path, document: dict,
-                 source: str, env: str) -> None:
+                 source: str, env: str, roles_file: RolesFile | None = None) -> None:
     base_url = prompter.ask("base_url", f"Base URL of the {env} environment", default_base_url(document, source))
-    auth = _ask_auth(prompter, detect_auth(document), document)
+    auth = _ask_auth(prompter, detect_auth(document), document, roles_file)
     if auth.scheme is not None and prompter.confirm("verify", "Check the credentials with read-only requests?"):
         _verify(prompter, prober, document, base_url, auth)
     resources = project / RESOURCES
@@ -193,21 +206,26 @@ def _environment(prompter: Prompter, prober: Prober, project: Path, document: di
     git(project, "commit", "-q", "--allow-empty", "-m", f"Configure {env} environment")
 
 
-def _ask_auth(prompter: Prompter, schemes: list[AuthScheme], document: dict) -> _Auth:
+def _ask_auth(prompter: Prompter, schemes: list[AuthScheme], document: dict,
+              roles_file: RolesFile | None = None) -> _Auth:
     for scheme in schemes:
         if not scheme.supported:
             prompter.say(f"{scheme.name} ({scheme.type}) auth is not supported yet; "
                          "endpoints that accept only this scheme get no auth scenarios.")
     supported = [s for s in schemes if s.supported]
     if not supported:
+        if roles_file is not None:
+            prompter.say("The spec declares no supported auth scheme, so the roles file's credentials are not used.")
         return _Auth(None, {}, None)
-    if not prompter.confirm("auth", f"Configure {' or '.join(s.type for s in supported)} auth?"):
+    if roles_file is None and not prompter.confirm("auth", f"Configure {' or '.join(s.type for s in supported)} auth?"):
         return _Auth(None, {}, None)
     scheme = supported[0]
     if len(supported) > 1:
         names = [s.name for s in supported]
         chosen = prompter.ask("auth_scheme", f"Which scheme ({', '.join(names)})?", names[0])
         scheme = next((s for s in supported if s.name == chosen), supported[0])
+    if roles_file is not None:
+        prompter = FileAnswers(prompter, credential_answers(roles_file, scheme.type))
 
     login, mode = None, None
     if scheme.type == "bearer":
@@ -272,7 +290,11 @@ def _verify(prompter: Prompter, prober: Prober, document: dict, base_url: str, a
     if path is None:
         prompter.say("No secured GET without required parameters to check the credentials with; skipped.")
         return
-    credentials = auth.roles[auth.default_role]
+    try:
+        credentials = {k: expand(v) for k, v in auth.roles[auth.default_role].items()}
+    except RolesError as error:
+        prompter.say(f"Credential check skipped: {error}.")
+        return
     url = base_url + path
     if auth.login is None:
         headers, query = _credential_params(auth.scheme, credentials)
