@@ -11,6 +11,7 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 | `agent/test-writer.md` | System prompt for the per-tag code-writing sessions |
 | `agent/test-fixer.md` | System prompt for the per-tag fix sessions; `atg/fix.py:fixer_prompt` appends `test-writer.md`'s Reference section |
 | `agent/failure-diagnoser.md` | System prompt for the read-only per-tag failure diagnosis sessions |
+| `benchmark/` | `cases/*.yaml`: APIs + init answers + answer keys; `results/`: committed scorecards; `runs/`: gitignored working folders |
 | `orchestrator/` | Python CLI `atg` (`init`, `sync`, `plan`, `generate`, `run`, `report`, `all`); `atg/spec.py` parser, `atg/repository.py` SQLite, one module per command. Setup: `python -m venv .venv` then `.venv/Scripts/python -m pip install -e ".[dev]"`; tests: `.venv/Scripts/python -m pytest` |
 
 `template/` was extracted from the reference framework `D:\pet-store\pet-store-api`, which stays the style example and is never modified.
@@ -37,7 +38,7 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 The tool becomes **SpecStrike**, a public desktop app (wizard + dashboard) beside the CLI, on one core. Every decision (licence, providers, keys, wizard steps, stack, installer) is in the design doc's sections "SpecStrike: desktop app and public release" through "SpecStrike build order"; read them before working on any step below.
 
 1. Benchmark command — done: `atg benchmark` (`atg/benchmark.py`) runs init → plan → generate → run per case in `benchmark/cases/*.yaml` and scores it; the answer keys are rules checked by hand against `agent/failure-diagnoser.md`'s class definitions, so a diagnosis that disagrees is either wrong or shows a rule to correct; `--rescore` applies a changed key to an old run for free. Baseline to beat: `benchmark/results/20261206-1022-sdk-baseline.json` (Claude Agent SDK, Sonnet: 100% compiled and covered, 52/52 diagnoses agree, $3.14, 22 min)
-2. Own agent loop with an Anthropic adapter, replacing the Claude Agent SDK only at benchmark parity
+2. Own agent loop with an Anthropic adapter, replacing the Claude Agent SDK only at benchmark parity — built, not yet benchmarked (needs `ANTHROPIC_API_KEY`): `atg/tools.py` (the six tools + schema check + `check_tool_use`), `atg/loop.py` (provider-neutral loop: turn and budget caps, `LoopAgent`/`LoopDiagnoser`/`LoopPlanner`), `atg/anthropic_provider.py` (Messages API, adaptive thinking, effort, automatic prompt caching, refusal fallbacks, pricing). Run with `atg benchmark --provider anthropic --baseline <sdk-baseline.json>`; the other commands still use the SDK
 3. OpenAI adapter, passing the benchmark on at least one preset
 4. Roles file (`init --roles`, `${ENV}` secrets, permissions) and `ci` command
 5. Backend server (FastAPI) with progress events and cancellation in the core

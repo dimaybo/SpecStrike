@@ -81,6 +81,9 @@ def main(argv: list[str] | None = None) -> int:
     bench_parser.add_argument("--label", default="run", help="Name for this result, e.g. sdk-sonnet")
     bench_parser.add_argument("--baseline", help="Earlier result JSON to compare with")
     bench_parser.add_argument("--no-fix", action="store_true", help="Skip fixing; diagnose only")
+    bench_parser.add_argument("--provider", choices=("sdk", "anthropic"), default="sdk",
+                              help="sdk: the Claude Agent SDK (Claude Code login); anthropic: our own loop on the "
+                                   "Messages API (ANTHROPIC_API_KEY)")
     bench_parser.add_argument("--rescore", metavar="RESULT_JSON",
                               help="Check an earlier result's diagnoses against the current answer keys; no AI calls")
     bench_parser.add_argument("--run-dir", help="With --rescore: the run's folder, when the result does not name it")
@@ -190,22 +193,14 @@ def benchmark(args) -> int:
         return 0
 
     template = Path(args.template)
-    writer = (REPO_ROOT / "agent" / "test-writer.md").read_text(encoding="utf-8")
-    fixing = None
-    if not args.no_fix:
-        fixing = Fixing(ClaudeAgent(AgentSettings()), MavenBuild(),
-                        fixer_prompt((REPO_ROOT / "agent" / "test-fixer.md").read_text(encoding="utf-8"), writer),
-                        core_files(template))
-    adapters = Adapters(
-        planner=ClaudePlanner((REPO_ROOT / "agent" / "plan-writer.md").read_text(encoding="utf-8"),
-                              AgentSettings(effort="low", max_turns=3, max_budget_usd=0.5, tools=())),
-        writer_prompt=writer, agent=ClaudeAgent(AgentSettings()), build=MavenBuild(),
-        diagnoser=ClaudeDiagnoser((REPO_ROOT / "agent" / "failure-diagnoser.md").read_text(encoding="utf-8"),
-                                  AgentSettings(effort="low", max_turns=30, max_budget_usd=1.0,
-                                                tools=READ_ONLY_TOOLS)),
-        runner=MavenRunner, fixing=fixing, prober=HttpProber())
+    try:
+        adapters = make_adapters(args.provider, template, fix=not args.no_fix)
+    except RuntimeError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     run_dir = Path(args.workdir) / f"{datetime.now():%Y%m%d-%H%M%S}-{args.label}"
-    settings = {"provider": "claude-agent-sdk", "model": AgentSettings.model, "fix": not args.no_fix,
+    settings = {"provider": "claude-agent-sdk" if args.provider == "sdk" else "own-loop-anthropic",
+                "model": AgentSettings.model, "fix": not args.no_fix,
                 "run_dir": str(run_dir.resolve())}
     cards: list[Scorecard] = []
     for case in cases:
@@ -220,6 +215,32 @@ def benchmark(args) -> int:
     json_path, md_path = write_results(cards, args.label, Path(args.results), settings, baseline)
     print(f"results: {md_path} and {json_path.name}")
     return 1 if any(c.error for c in cards) else 0
+
+
+def make_adapters(provider: str, template: Path, fix: bool = True) -> Adapters:
+    """The agents for every step, on the Claude Agent SDK (`sdk`) or on our own loop (`anthropic`)."""
+    prompt = lambda name: (REPO_ROOT / "agent" / name).read_text(encoding="utf-8")
+    writer = prompt("test-writer.md")
+    plan_settings = AgentSettings(effort="low", max_turns=3, max_budget_usd=0.5, tools=())
+    diagnose_settings = AgentSettings(effort="low", max_turns=30, max_budget_usd=1.0, tools=READ_ONLY_TOOLS)
+    if provider == "sdk":
+        agent = ClaudeAgent(AgentSettings())
+        planner = ClaudePlanner(prompt("plan-writer.md"), plan_settings)
+        diagnoser = ClaudeDiagnoser(prompt("failure-diagnoser.md"), diagnose_settings)
+    else:
+        from atg.anthropic_provider import AnthropicProvider
+        from atg.loop import LoopAgent, LoopDiagnoser, LoopPlanner
+
+        client = AnthropicProvider()
+        client.check(AgentSettings.model)
+        agent = LoopAgent(client, AgentSettings())
+        planner = LoopPlanner(client, prompt("plan-writer.md"), plan_settings)
+        diagnoser = LoopDiagnoser(client, prompt("failure-diagnoser.md"), diagnose_settings)
+    fixing = None
+    if fix:
+        fixing = Fixing(agent, MavenBuild(), fixer_prompt(prompt("test-fixer.md"), writer), core_files(template))
+    return Adapters(planner=planner, writer_prompt=writer, agent=agent, build=MavenBuild(), diagnoser=diagnoser,
+                    runner=MavenRunner, fixing=fixing, prober=HttpProber())
 
 
 def _pct(value: float | None) -> str:
