@@ -11,7 +11,7 @@ import fnmatch
 import json
 import re
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -260,13 +260,43 @@ def write_results(cards: list[Scorecard], label: str, out_dir: Path, settings: d
                   baseline: dict | None = None) -> tuple[Path, Path]:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{datetime.now():%Y%m%d-%H%M}-{label}"
     data = {"label": label, "date": datetime.now().isoformat(timespec="seconds"), "settings": settings,
             "cases": [_card_data(c) for c in cards]}
-    json_path, md_path = out_dir / f"{stem}.json", out_dir / f"{stem}.md"
-    json_path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    return save(data, out_dir / f"{datetime.now():%Y%m%d-%H%M}-{label}.json", baseline)
+
+
+def save(data: dict, json_path: Path, baseline: dict | None = None) -> tuple[Path, Path]:
+    """Write the result JSON and its Markdown beside it."""
+    md_path = Path(json_path).with_suffix(".md")
+    Path(json_path).write_text(json.dumps(data, indent=1), encoding="utf-8")
     md_path.write_text(render_markdown(data, baseline), encoding="utf-8")
-    return json_path, md_path
+    return Path(json_path), md_path
+
+
+def rescore(data: dict, run_dir: Path, cases: dict[str, Case]) -> dict:
+    """The same result with its diagnoses checked against the current answer keys; nothing is rerun.
+
+    Each case's last run is read from `<run_dir>/<case>/atg.db`; counts, costs and durations stay."""
+    for entry in data["cases"]:
+        case, db = cases.get(entry["case"]), Path(run_dir) / entry["case"] / "atg.db"
+        if case is None or not db.exists():
+            continue
+        repo = SqliteRepository(db)
+        try:
+            runs = repo.runs()
+            fresh = score(repo, runs[-1].id if runs else None, case.key, [])
+        finally:
+            repo.close()
+        entry["diagnoses"] = [asdict(d) for d in fresh.diagnoses]
+        entry["metrics"] = metrics(card_from_data(entry))
+    return data
+
+
+def card_from_data(entry: dict) -> Scorecard:
+    names = {f.name for f in fields(Scorecard)}
+    card = Scorecard(**{k: v for k, v in entry.items() if k in names and k != "diagnoses"})
+    card.diagnoses = [DiagnosisCheck(**d) for d in entry.get("diagnoses", [])]
+    return card
 
 
 def _card_data(card: Scorecard) -> dict:
@@ -305,7 +335,7 @@ def render_markdown(data: dict, baseline: dict | None = None) -> str:
     cases = data["cases"]
     before = {c["case"]: c for c in (baseline or {}).get("cases", [])}
     lines = [f"# Benchmark: {data['label']}", "", f"{data['date']}; " +
-             ", ".join(f"{k} {v}" for k, v in data["settings"].items()), ""]
+             ", ".join(f"{k} {v}" for k, v in data["settings"].items() if k != "run_dir"), ""]
     if baseline:
         lines += [f"Compared with `{baseline['label']}` ({baseline['date']}), shown in brackets.", ""]
     lines += ["| Metric | " + " | ".join(c["case"] for c in cases) + " |",

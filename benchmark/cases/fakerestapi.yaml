@@ -3,8 +3,12 @@ name: fakerestapi
 spec: https://fakerestapi.azurewebsites.net/swagger/v1/swagger.json
 answers:
   base_url: https://fakerestapi.azurewebsites.net
-key:
+key:  # first matching rule wins
   - class: api-bug
     endpoint: "GET *"
     type: happy
-    why: the API accepts creates with 200 but never stores them, so reading the created entry back fails
+    why: the API accepts creates with 200 but never stores them, so the created entry is missing from reads
+  - class: api-bug
+    type: happy
+    actual: 404
+    why: a create or update answers 200, but reading the entry back gives 404 because nothing is stored

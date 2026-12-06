@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from atg.benchmark import (BenchmarkError, Rule, Scorecard, ScriptedPrompter, load_case, metrics,
-                           render_markdown, score, _card_data)
+from atg.benchmark import (BenchmarkError, Case, Rule, Scorecard, ScriptedPrompter, load_case, metrics,
+                           render_markdown, rescore, score, _card_data)
 from atg.generate import TagResult
 from atg.plan import plan
 from atg.repository import SqliteRepository
@@ -128,3 +128,24 @@ def test_markdown_shows_metrics_baseline_and_what_to_review(repo):
     assert "| Diagnoses agreeing with the key | — |" in text
     assert "| Cost | $1.50 [$2.00] |" in text
     assert "Compared with `sdk`" in text
+
+
+def test_rescore_checks_an_old_run_against_a_changed_key_and_keeps_the_rest(tmp_path):
+    (tmp_path / "run" / "crm").mkdir(parents=True)
+    repository = SqliteRepository(tmp_path / "run" / "crm" / "atg.db")
+    sync(CRM, repository)
+    plan(repository)
+    happy = scenario(repository, "GET /customers/{}", "happy")
+    run_id = repository.start_run("p", None)
+    repository.add_results(run_id, 1, [TestRun("T", "a", 0, happy.id, "FAIL", message=MISMATCH.format(200, 404))])
+    repository.add_diagnosis(run_id, happy.id, "api-bug", "not stored")
+    repository.close()
+    old = Scorecard("crm", tags=1, compiled=1, test_runs=1, cost_usd={"generate": 1.0})
+    data = {"label": "x", "date": "d", "settings": {}, "cases": [_card_data(old)]}
+
+    rescore(data, tmp_path / "run", {"crm": Case("crm", "s", {}, [Rule("api-bug", "not stored", type="happy")])})
+
+    entry = data["cases"][0]
+    assert [(d["scenario_id"], d["wanted"]) for d in entry["diagnoses"]] == [(happy.id, "api-bug")]
+    assert entry["metrics"]["diagnosis_agreement"] == 1.0
+    assert (entry["compiled"], entry["cost_usd"]) == (1, {"generate": 1.0})

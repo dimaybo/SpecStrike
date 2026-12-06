@@ -36,7 +36,7 @@ A Python CLI that turns a Swagger/OpenAPI spec into a Java/TestNG/RestAssured te
 
 The tool becomes **SpecStrike**, a public desktop app (wizard + dashboard) beside the CLI, on one core. Every decision (licence, providers, keys, wizard steps, stack, installer) is in the design doc's sections "SpecStrike: desktop app and public release" through "SpecStrike build order"; read them before working on any step below.
 
-1. Benchmark command: whole flow on FakeRESTApi and Petstore; compile rate, scenario coverage, pass rate, diagnosis accuracy
+1. Benchmark command — done: `atg benchmark` (`atg/benchmark.py`) runs init → plan → generate → run per case in `benchmark/cases/*.yaml` and scores it; the answer keys are rules checked by hand against `agent/failure-diagnoser.md`'s class definitions, so a diagnosis that disagrees is either wrong or shows a rule to correct; `--rescore` applies a changed key to an old run for free. Baseline to beat: `benchmark/results/20261206-1022-sdk-baseline.json` (Claude Agent SDK, Sonnet: 100% compiled and covered, 52/52 diagnoses agree, $3.14, 22 min)
 2. Own agent loop with an Anthropic adapter, replacing the Claude Agent SDK only at benchmark parity
 3. OpenAI adapter, passing the benchmark on at least one preset
 4. Roles file (`init --roles`, `${ENV}` secrets, permissions) and `ci` command

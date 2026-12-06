@@ -1,4 +1,6 @@
 # Swagger Petstore v2: the public demo server; any API key is accepted.
+# Key built from the sdk-baseline run of 2026-12-06, every diagnosis checked by hand
+# against the class definitions in agent/failure-diagnoser.md.
 name: petstore
 spec: https://petstore.swagger.io/v2/swagger.json
 answers:
@@ -6,4 +8,36 @@ answers:
   roles: user
   key.user: special-key
   verify: false
-key: []
+key:  # first matching rule wins
+  - class: api-bug
+    endpoint: "GET /store/order/{}"
+    type: constraint
+    why: orderId above the documented maximum of 10 is accepted with 200
+  - class: spec-mismatch
+    expected: 400
+    actual: 404
+    why: Petstore answers 404 for malformed or unknown IDs and usernames where 400 is documented
+  - class: spec-mismatch
+    expected: 405
+    actual: 404
+    why: Petstore answers 404 for a malformed petId where 405 is documented
+  - class: spec-mismatch
+    type: status-code
+    expected: 404
+    actual: 200
+    why: PUT on a missing pet or user creates it (upsert) instead of answering the documented 404
+  - class: api-bug
+    actual: 500
+    why: a server error for client input
+  - class: api-bug
+    type: auth
+    actual: 200
+    why: declared security is not enforced (or login works without credentials)
+  - class: api-bug
+    expected: 400
+    actual: 200
+    why: input outside a documented constraint (enum, required, maximum, credentials) is accepted
+  - class: api-bug
+    expected: 405
+    actual: 200
+    why: input outside a documented constraint (enum, required) is accepted

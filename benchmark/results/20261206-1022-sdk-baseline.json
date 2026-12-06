@@ -1,0 +1,658 @@
+{
+ "label": "sdk-baseline",
+ "date": "2026-12-06T10:22:19",
+ "settings": {
+  "provider": "claude-agent-sdk",
+  "model": "claude-sonnet-5-5",
+  "fix": true,
+  "run_dir": "D:\\api-test-generator\\benchmark\\runs\\20261206-100036-sdk-baseline"
+ },
+ "cases": [
+  {
+   "case": "fakerestapi",
+   "error": "",
+   "tags": 5,
+   "compiled": 5,
+   "compiled_first_try": 5,
+   "scenarios": 79,
+   "implemented": 79,
+   "test_runs": 157,
+   "passed": 136,
+   "diagnoses": [
+    {
+     "scenario_id": "SCN-12",
+     "endpoint_key": "GET /api/v1/Activities/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "GET /api/v1/Activities/45088 returns 404 for an activity that was just created, so the created activity was not persisted",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-17",
+     "endpoint_key": "GET /api/v1/Authors/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "GET /api/v1/Authors/{id} answers 404 for the id of the author just created, where the spec documents 200",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-20",
+     "endpoint_key": "GET /api/v1/Books/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "GET /Books/81282 returns 404 for the book the test just created via POST, where the spec documents 200.",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-25",
+     "endpoint_key": "GET /api/v1/CoverPhotos/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "GET /CoverPhotos/22242 returns 404 for a cover the test just created. The test sends a valid request.",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-28",
+     "endpoint_key": "GET /api/v1/Users/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "The test creates a user with POST, but GET /api/v1/Users/7251 for that id returns 404 where the spec documents 200, so the user isn't persisted",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-55",
+     "endpoint_key": "GET /api/v1/Activities",
+     "type": "happy",
+     "expected": 200,
+     "actual": null,
+     "given": "api-bug",
+     "reason": "GET /api/v1/Activities returns only ids 1\u201330 and omits the just-created activity 74951, so the created activity was not persisted",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-56",
+     "endpoint_key": "GET /api/v1/Activities/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "GET /api/v1/Activities/6099 returns 404 for an activity that was just created, so the created activity was not persisted",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-60",
+     "endpoint_key": "GET /api/v1/Authors",
+     "type": "happy",
+     "expected": 200,
+     "actual": null,
+     "given": "api-bug",
+     "reason": "GET /api/v1/Authors does not list the author just created (not in the returned list)",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-61",
+     "endpoint_key": "GET /api/v1/Authors/authors/books/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": null,
+     "given": "api-bug",
+     "reason": "GET /api/v1/Authors/authors/books/{idBook} returns an empty list for the book of the author just created",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-62",
+     "endpoint_key": "GET /api/v1/Authors/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "GET /api/v1/Authors/{id} answers 404 for the id of the author just created, where the spec documents 200",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-64",
+     "endpoint_key": "PUT /api/v1/Authors/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "PUT /api/v1/Authors/{id} returns 200, but the follow-up GET /api/v1/Authors/{id} answers 404, so the author isn't persisted",
+     "wanted": "api-bug",
+     "why": "a create or update answers 200, but reading the entry back gives 404 because nothing is stored"
+    },
+    {
+     "scenario_id": "SCN-66",
+     "endpoint_key": "GET /api/v1/Books",
+     "type": "happy",
+     "expected": 200,
+     "actual": null,
+     "given": "api-bug",
+     "reason": "POST /Books answers 200, but GET /Books lists only the seeded books (id=1 \"Book 1\" and so on), so the created book isn't stored.",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-67",
+     "endpoint_key": "GET /api/v1/Books/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "A book created by POST isn't readable, because GET /Books/54193 returns 404 where the spec documents 200.",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-68",
+     "endpoint_key": "POST /api/v1/Books",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "POST /Books answers 200, but GET /Books/73419 for the created id returns 404, so the book isn't persisted.",
+     "wanted": "api-bug",
+     "why": "a create or update answers 200, but reading the entry back gives 404 because nothing is stored"
+    },
+    {
+     "scenario_id": "SCN-69",
+     "endpoint_key": "PUT /api/v1/Books/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "PUT /Books/{id} answers 200, but the follow-up GET /Books/41551 returns 404, so the update and the book aren't persisted.",
+     "wanted": "api-bug",
+     "why": "a create or update answers 200, but reading the entry back gives 404 because nothing is stored"
+    },
+    {
+     "scenario_id": "SCN-71",
+     "endpoint_key": "GET /api/v1/CoverPhotos",
+     "type": "happy",
+     "expected": 200,
+     "actual": null,
+     "given": "api-bug",
+     "reason": "GET /CoverPhotos returns only the seeded covers (id=1, 2, 3 and so on). The newly created cover is missing from the list.",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-72",
+     "endpoint_key": "GET /api/v1/CoverPhotos/books/covers/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": null,
+     "given": "api-bug",
+     "reason": "GET /CoverPhotos/books/covers/18918 returns an empty list right after a cover with that idBook was created.",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-73",
+     "endpoint_key": "GET /api/v1/CoverPhotos/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "a cover created through POST isn't retrievable. GET /CoverPhotos/25109 returns 404 instead of the documented 200.",
+     "wanted": "api-bug",
+     "why": "the API accepts creates with 200 but never stores them, so the created entry is missing from reads"
+    },
+    {
+     "scenario_id": "SCN-75",
+     "endpoint_key": "PUT /api/v1/CoverPhotos/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "after a PUT, GET /CoverPhotos/78197 returns 404 where the spec documents 200. The update isn't persisted.",
+     "wanted": "api-bug",
+     "why": "a create or update answers 200, but reading the entry back gives 404 because nothing is stored"
+    },
+    {
+     "scenario_id": "SCN-78",
+     "endpoint_key": "POST /api/v1/Users",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "After POST /api/v1/Users returns 200, GET /api/v1/Users/32231 for the created id returns 404 where the spec documents 200, so the user isn't persisted",
+     "wanted": "api-bug",
+     "why": "a create or update answers 200, but reading the entry back gives 404 because nothing is stored"
+    },
+    {
+     "scenario_id": "SCN-79",
+     "endpoint_key": "PUT /api/v1/Users/{}",
+     "type": "happy",
+     "expected": 200,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "After a successful POST and PUT, GET /api/v1/Users/28470 returns 404 where the spec documents 200, so the created and updated user isn't persisted",
+     "wanted": "api-bug",
+     "why": "a create or update answers 200, but reading the entry back gives 404 because nothing is stored"
+    }
+   ],
+   "fixes_attempted": 0,
+   "fixed": 0,
+   "cost_usd": {
+    "plan": 0.0997799,
+    "generate": 1.3274358,
+    "diagnose": 0.24644829999999998,
+    "fix": 0.0
+   },
+   "seconds": {
+    "init": 1.287931800000024,
+    "plan": 45.668520899999976,
+    "generate": 427.2192668000001,
+    "run": 132.32333540000013
+   },
+   "metrics": {
+    "compiled": 1.0,
+    "compiled_first_try": 1.0,
+    "coverage": 1.0,
+    "pass_rate": 0.8662420382165605,
+    "diagnosis_agreement": 1.0,
+    "fixed": null,
+    "cost_usd": 1.67,
+    "minutes": 10.1
+   }
+  },
+  {
+   "case": "petstore",
+   "error": "",
+   "tags": 3,
+   "compiled": 3,
+   "compiled_first_try": 3,
+   "scenarios": 68,
+   "implemented": 68,
+   "test_runs": 119,
+   "passed": 36,
+   "diagnoses": [
+    {
+     "scenario_id": "SCN-2",
+     "endpoint_key": "DELETE /pet/{}",
+     "type": "type",
+     "expected": 400,
+     "actual": 404,
+     "given": "spec-mismatch",
+     "reason": "DELETE /pet/{petId} with \"abc\", \"1.5\" and \"99999999999999999999\" answers 404 where the spec documents 400.",
+     "wanted": "spec-mismatch",
+     "why": "Petstore answers 404 for malformed or unknown IDs and usernames where 400 is documented"
+    },
+    {
+     "scenario_id": "SCN-5",
+     "endpoint_key": "DELETE /store/order/{}",
+     "type": "constraint",
+     "expected": 400,
+     "actual": 404,
+     "given": "spec-mismatch",
+     "reason": "DELETE /store/order/{orderId} answers 404 for orderId 0 and -1 (below minimum 1) where the spec documents 400",
+     "wanted": "spec-mismatch",
+     "why": "Petstore answers 404 for malformed or unknown IDs and usernames where 400 is documented"
+    },
+    {
+     "scenario_id": "SCN-6",
+     "endpoint_key": "DELETE /store/order/{}",
+     "type": "type",
+     "expected": 400,
+     "actual": 404,
+     "given": "spec-mismatch",
+     "reason": "DELETE /store/order/{orderId} answers 404 for a non-integer or overflowing orderId (NumberFormatException message) where the spec documents 400",
+     "wanted": "spec-mismatch",
+     "why": "Petstore answers 404 for malformed or unknown IDs and usernames where 400 is documented"
+    },
+    {
+     "scenario_id": "SCN-11",
+     "endpoint_key": "GET /pet/findByStatus",
+     "type": "constraint",
+     "expected": 400,
+     "actual": 200,
+     "given": "api-bug",
+     "reason": "GET /pet/findByStatus accepts status values outside the enum (\"unknown\", \"AVAILABLE\" and \"\") and returns 200 instead of 400. The empty value even returns pets.",
+     "wanted": "api-bug",
+     "why": "input outside a documented constraint (enum, required, maximum, credentials) is accepted"
+    },
+    {
+     "scenario_id": "SCN-14",
+     "endpoint_key": "GET /pet/{}",
+     "type": "type",
+     "expected": 400,
+     "actual": 404,
+     "given": "spec-mismatch",
+     "reason": "GET /pet/{petId} with a non-numeric or overflowing petId answers 404 where the spec documents 400.",
+     "wanted": "spec-mismatch",
+     "why": "Petstore answers 404 for malformed or unknown IDs and usernames where 400 is documented"
+    },
+    {
+     "scenario_id": "SCN-16",
+     "endpoint_key": "GET /pet/{}",
+     "type": "auth",
+     "expected": 401,
+     "actual": 200,
+     "given": "api-bug",
+     "reason": "GET /pet/{petId} declares api_key security, but a request with no api_key returns 200. The 401 status is assumed, but the security is not enforced.",
+     "wanted": "api-bug",
+     "why": "declared security is not enforced (or login works without credentials)"
+    },
+    {
+     "scenario_id": "SCN-18",
+     "endpoint_key": "GET /store/inventory",
+     "type": "auth",
+     "expected": 401,
+     "actual": 200,
+     "given": "api-bug",
+     "reason": "GET /store/inventory returns 200 without an api_key although the spec declares apiKey security",
+     "wanted": "api-bug",
+     "why": "declared security is not enforced (or login works without credentials)"
+    },
+    {
+     "scenario_id": "SCN-20",
+     "endpoint_key": "GET /store/order/{}",
+     "type": "constraint",
+     "expected": 400,
+     "actual": 404,
+     "given": "api-bug",
+     "reason": "GET /store/order/11 is accepted with 200 (above the maximum of 10), while 0 and -1 get 404 where the spec documents 400, which is only a spec-mismatch",
+     "wanted": "api-bug",
+     "why": "orderId above the documented maximum of 10 is accepted with 200"
+    },
+    {
+     "scenario_id": "SCN-21",
+     "endpoint_key": "GET /store/order/{}",
+     "type": "type",
+     "expected": 400,
+     "actual": 404,
+     "given": "spec-mismatch",
+     "reason": "GET /store/order/{orderId} answers 404 for a non-integer or overflowing orderId where the spec documents 400",
+     "wanted": "spec-mismatch",
+     "why": "Petstore answers 404 for malformed or unknown IDs and usernames where 400 is documented"
+    },
+    {
+     "scenario_id": "SCN-28",
+     "endpoint_key": "POST /pet",
+     "type": "required-field",
+     "expected": 405,
+     "actual": 200,
+     "given": "api-bug",
+     "reason": "POST /pet accepts a pet without the required fields name or photoUrls (200 instead of 405). Without photoUrls, the response fills in an empty array.",
+     "wanted": "api-bug",
+     "why": "input outside a documented constraint (enum, required) is accepted"
+    },
+    {
+     "scenario_id": "SCN-29",
+     "endpoint_key": "POST /pet",
+     "type": "constraint",
+     "expected": 405,
+     "actual": 200,
+     "given": "api-bug",
+     "reason": "POST /pet accepts a status outside the enum (available, pending, sold): \"unknown\", \"AVAILABLE\" and \"\" all return 200 instead of 405.",
+     "wanted": "api-bug",
+     "why": "input outside a documented constraint (enum, required) is accepted"
+    },
+    {
+     "scenario_id": "SCN-30",
+     "endpoint_key": "POST /pet",
+     "type": "type",
+     "expected": 405,
+     "actual": 500,
+     "given": "api-bug",
+     "reason": "POST /pet with a wrong-typed id gives 500 for \"abc\", \"99999999999999999999\" and true. It gives 200 for 1.5, which is silently truncated to id 1. The spec documents 405.",
+     "wanted": "api-bug",
+     "why": "a server error for client input"
+    },
+    {
+     "scenario_id": "SCN-32",
+     "endpoint_key": "POST /pet/{}",
+     "type": "type",
+     "expected": 405,
+     "actual": 404,
+     "given": "spec-mismatch",
+     "reason": "POST /pet/{petId} with a non-numeric or overflowing petId answers 404 where the spec documents 405.",
+     "wanted": "spec-mismatch",
+     "why": "Petstore answers 404 for a malformed petId where 405 is documented"
+    },
+    {
+     "scenario_id": "SCN-34",
+     "endpoint_key": "POST /pet/{}/uploadImage",
+     "type": "type",
+     "expected": 400,
+     "actual": 404,
+     "given": "spec-mismatch",
+     "reason": "expected 400 was assumed (not documented in the spec); the API answered 404",
+     "wanted": "spec-mismatch",
+     "why": "Petstore answers 404 for malformed or unknown IDs and usernames where 400 is documented"
+    },
+    {
+     "scenario_id": "SCN-36",
+     "endpoint_key": "POST /store/order",
+     "type": "constraint",
+     "expected": 400,
+     "actual": 200,
+     "given": "api-bug",
+     "reason": "POST /store/order accepts status values outside the enum (unknown, PLACED, empty string) with 200 instead of 400",
+     "wanted": "api-bug",
+     "why": "input outside a documented constraint (enum, required, maximum, credentials) is accepted"
+    },
+    {
+     "scenario_id": "SCN-37",
+     "endpoint_key": "POST /store/order",
+     "type": "type",
+     "expected": 400,
+     "actual": 500,
+     "given": "api-bug",
+     "reason": "POST /store/order returns 500 for wrong-typed id, petId, quantity, complete (abc, true, int32 overflow) and returns 200 for 1.5 and 5 by coercing them, instead of 400",
+     "wanted": "api-bug",
+     "why": "a server error for client input"
+    },
+    {
+     "scenario_id": "SCN-39",
+     "endpoint_key": "POST /user",
+     "type": "type",
+     "expected": 400,
+     "actual": 500,
+     "given": "api-bug",
+     "reason": "POST /user answers 500 for string/boolean `id` and `userStatus` or an out-of-range `userStatus`, and accepts 1.5 for integer fields with 200 instead of rejecting with 400",
+     "wanted": "api-bug",
+     "why": "a server error for client input"
+    },
+    {
+     "scenario_id": "SCN-43",
+     "endpoint_key": "PUT /pet",
+     "type": "required-field",
+     "expected": 400,
+     "actual": 200,
+     "given": "api-bug",
+     "reason": "PUT /pet accepts a body missing the required name or photoUrls (200 instead of 400).",
+     "wanted": "api-bug",
+     "why": "input outside a documented constraint (enum, required, maximum, credentials) is accepted"
+    },
+    {
+     "scenario_id": "SCN-44",
+     "endpoint_key": "PUT /pet",
+     "type": "constraint",
+     "expected": 400,
+     "actual": 200,
+     "given": "api-bug",
+     "reason": "PUT /pet accepts a status outside the enum (\"unknown\", \"AVAILABLE\" and \"\") and returns 200 instead of 400.",
+     "wanted": "api-bug",
+     "why": "input outside a documented constraint (enum, required, maximum, credentials) is accepted"
+    },
+    {
+     "scenario_id": "SCN-45",
+     "endpoint_key": "PUT /pet",
+     "type": "type",
+     "expected": 400,
+     "actual": 500,
+     "given": "api-bug",
+     "reason": "PUT /pet with a wrong-typed id gives 500 for \"abc\", \"99999999999999999999\" and true. It gives 200 for 1.5, which is silently truncated to id 1. The spec documents 400.",
+     "wanted": "api-bug",
+     "why": "a server error for client input"
+    },
+    {
+     "scenario_id": "SCN-46",
+     "endpoint_key": "PUT /pet",
+     "type": "status-code",
+     "expected": 404,
+     "actual": 200,
+     "given": "spec-mismatch",
+     "reason": "PUT /pet with a non-existing pet id returns 200 and creates the pet (upsert) where the spec documents 404.",
+     "wanted": "spec-mismatch",
+     "why": "PUT on a missing pet or user creates it (upsert) instead of answering the documented 404"
+    },
+    {
+     "scenario_id": "SCN-48",
+     "endpoint_key": "PUT /user/{}",
+     "type": "type",
+     "expected": 400,
+     "actual": 500,
+     "given": "api-bug",
+     "reason": "PUT /user/{username} answers 500 for string/boolean `id` and `userStatus` or an out-of-range `userStatus`, and accepts 1.5 for integer fields with 200 instead of 400",
+     "wanted": "api-bug",
+     "why": "a server error for client input"
+    },
+    {
+     "scenario_id": "SCN-49",
+     "endpoint_key": "PUT /user/{}",
+     "type": "status-code",
+     "expected": 404,
+     "actual": 200,
+     "given": "spec-mismatch",
+     "reason": "PUT /user/{username} for a non-existent user answers 200 where the spec documents 404",
+     "wanted": "spec-mismatch",
+     "why": "PUT on a missing pet or user creates it (upsert) instead of answering the documented 404"
+    },
+    {
+     "scenario_id": "SCN-50",
+     "endpoint_key": "DELETE /pet/{}",
+     "type": "status-code",
+     "expected": 400,
+     "actual": 404,
+     "given": "spec-mismatch",
+     "reason": "DELETE /pet/notANumber answers 404 (NumberFormatException message) where the spec documents 400 for an invalid ID.",
+     "wanted": "spec-mismatch",
+     "why": "Petstore answers 404 for malformed or unknown IDs and usernames where 400 is documented"
+    },
+    {
+     "scenario_id": "SCN-54",
+     "endpoint_key": "GET /pet/findByTags",
+     "type": "status-code",
+     "expected": 400,
+     "actual": 200,
+     "given": "api-bug",
+     "reason": "GET /pet/findByTags with the required `tags` query parameter missing returns 200 with an empty list instead of 400.",
+     "wanted": "api-bug",
+     "why": "input outside a documented constraint (enum, required, maximum, credentials) is accepted"
+    },
+    {
+     "scenario_id": "SCN-57",
+     "endpoint_key": "PUT /pet",
+     "type": "status-code",
+     "expected": 405,
+     "actual": 500,
+     "given": "api-bug",
+     "reason": "PUT /pet with photoUrls as a string instead of an array gives 500 \"something bad happened\" for client input. The spec documents 405.",
+     "wanted": "api-bug",
+     "why": "a server error for client input"
+    },
+    {
+     "scenario_id": "SCN-60",
+     "endpoint_key": "GET /store/order/{}",
+     "type": "constraint",
+     "expected": 400,
+     "actual": 200,
+     "given": "api-bug",
+     "reason": "GET /store/order/11 returns 200 with an order although orderId is above the documented maximum of 10",
+     "wanted": "api-bug",
+     "why": "orderId above the documented maximum of 10 is accepted with 200"
+    },
+    {
+     "scenario_id": "SCN-63",
+     "endpoint_key": "DELETE /user/{}",
+     "type": "status-code",
+     "expected": 400,
+     "actual": 404,
+     "given": "spec-mismatch",
+     "reason": "DELETE /user/{username} with a literal \"%20\" username (sent as %2520) answers 404 with an empty body, while the spec documents 400",
+     "wanted": "spec-mismatch",
+     "why": "Petstore answers 404 for malformed or unknown IDs and usernames where 400 is documented"
+    },
+    {
+     "scenario_id": "SCN-64",
+     "endpoint_key": "GET /user/login",
+     "type": "status-code",
+     "expected": 400,
+     "actual": 200,
+     "given": "api-bug",
+     "reason": "GET /user/login with unknown credentials returns 200 and a session instead of 400",
+     "wanted": "api-bug",
+     "why": "input outside a documented constraint (enum, required, maximum, credentials) is accepted"
+    },
+    {
+     "scenario_id": "SCN-65",
+     "endpoint_key": "GET /user/login",
+     "type": "auth",
+     "expected": 400,
+     "actual": 200,
+     "given": "api-bug",
+     "reason": "GET /user/login without the required username and password returns 200 with a session instead of 400",
+     "wanted": "api-bug",
+     "why": "declared security is not enforced (or login works without credentials)"
+    },
+    {
+     "scenario_id": "SCN-66",
+     "endpoint_key": "GET /user/{}",
+     "type": "status-code",
+     "expected": 400,
+     "actual": 404,
+     "given": "spec-mismatch",
+     "reason": "GET /user/{username} with a literal \"%20\" username (sent as %2520) answers 404 \"User not found\", while the spec documents 400",
+     "wanted": "spec-mismatch",
+     "why": "Petstore answers 404 for malformed or unknown IDs and usernames where 400 is documented"
+    }
+   ],
+   "fixes_attempted": 1,
+   "fixed": 1,
+   "cost_usd": {
+    "plan": 0.08196930000000001,
+    "generate": 0.9682999999999999,
+    "diagnose": 0.3061863,
+    "fix": 0.1099081
+   },
+   "seconds": {
+    "init": 1.810552400000006,
+    "plan": 34.21903949999978,
+    "generate": 317.1684656,
+    "run": 342.6528243999999
+   },
+   "metrics": {
+    "compiled": 1.0,
+    "compiled_first_try": 1.0,
+    "coverage": 1.0,
+    "pass_rate": 0.3025210084033613,
+    "diagnosis_agreement": 1.0,
+    "fixed": 1.0,
+    "cost_usd": 1.47,
+    "minutes": 11.6
+   }
+  }
+ ]
+}

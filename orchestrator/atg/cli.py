@@ -8,7 +8,8 @@ from datetime import datetime
 from pathlib import Path
 
 from atg.agent import READ_ONLY_TOOLS, AgentSettings, ClaudeAgent, ClaudeDiagnoser, ClaudePlanner
-from atg.benchmark import Adapters, BenchmarkError, Scorecard, load_case, metrics, run_case, write_results
+from atg.benchmark import (Adapters, BenchmarkError, Scorecard, load_case, metrics, rescore, run_case, save,
+                           write_results)
 from atg.build import MavenBuild, MavenRunner, TestRunError
 from atg.generate import GenerateReport, generate
 from atg.init import ConsolePrompter, HttpProber, InitError, init, project_default_role, project_roles
@@ -80,6 +81,9 @@ def main(argv: list[str] | None = None) -> int:
     bench_parser.add_argument("--label", default="run", help="Name for this result, e.g. sdk-sonnet")
     bench_parser.add_argument("--baseline", help="Earlier result JSON to compare with")
     bench_parser.add_argument("--no-fix", action="store_true", help="Skip fixing; diagnose only")
+    bench_parser.add_argument("--rescore", metavar="RESULT_JSON",
+                              help="Check an earlier result's diagnoses against the current answer keys; no AI calls")
+    bench_parser.add_argument("--run-dir", help="With --rescore: the run's folder, when the result does not name it")
     bench_parser.add_argument("--workdir", default=str(BENCHMARK / "runs"))
     bench_parser.add_argument("--results", default=str(BENCHMARK / "results"))
     bench_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
@@ -173,6 +177,17 @@ def benchmark(args) -> int:
             return 2
         cases = [c for c in cases if c.name in args.cases]
     baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8")) if args.baseline else None
+    if args.rescore:
+        data = json.loads(Path(args.rescore).read_text(encoding="utf-8"))
+        run_dir = args.run_dir or data["settings"].get("run_dir")
+        if not run_dir:
+            print("error: the result does not name its run folder; pass --run-dir", file=sys.stderr)
+            return 2
+        data["settings"]["run_dir"] = str(Path(run_dir).resolve())
+        json_path, md_path = save(rescore(data, Path(run_dir), {c.name: c for c in cases}), Path(args.rescore),
+                                  baseline)
+        print(f"rescored: {md_path}")
+        return 0
 
     template = Path(args.template)
     writer = (REPO_ROOT / "agent" / "test-writer.md").read_text(encoding="utf-8")
@@ -189,9 +204,9 @@ def benchmark(args) -> int:
                                   AgentSettings(effort="low", max_turns=30, max_budget_usd=1.0,
                                                 tools=READ_ONLY_TOOLS)),
         runner=MavenRunner, fixing=fixing, prober=HttpProber())
-    settings = {"provider": "claude-agent-sdk", "model": AgentSettings.model, "fix": not args.no_fix}
-
     run_dir = Path(args.workdir) / f"{datetime.now():%Y%m%d-%H%M%S}-{args.label}"
+    settings = {"provider": "claude-agent-sdk", "model": AgentSettings.model, "fix": not args.no_fix,
+                "run_dir": str(run_dir.resolve())}
     cards: list[Scorecard] = []
     for case in cases:
         print(f"{case.name}: running init, plan, generate and run in {run_dir / case.name}", flush=True)
