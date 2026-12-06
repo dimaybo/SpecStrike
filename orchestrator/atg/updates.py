@@ -1,6 +1,6 @@
 """Is there a newer SpecStrike? Asks GitHub Releases of the public repo, at most every few hours.
 
-Off until the repo exists: set `RELEASES_REPO` (or the SPECSTRIKE_RELEASES_REPO environment variable) to
+The repo is `RELEASES_REPO`; the SPECSTRIKE_RELEASES_REPO environment variable overrides it with
 `owner/name`. Nothing is downloaded or installed; the app only shows a link to the release.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ import urllib.request
 
 from atg import __version__
 
-RELEASES_REPO: str | None = None
+RELEASES_REPO: str | None = "dimaybo/SpecStrike"
 CHECK_EVERY_SECONDS = 6 * 3600
 _cache: dict = {}
 
