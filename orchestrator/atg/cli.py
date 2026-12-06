@@ -25,8 +25,9 @@ from atg.repository import SqliteRepository
 from atg.roles import RolesError, apply_permissions, load_roles
 from atg.spec import SpecError
 from atg.sync import SyncReport, sync
+from atg.paths import app_home, default_projects, resource_root
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = resource_root()
 BENCHMARK = REPO_ROOT / "benchmark"
 
 
@@ -104,14 +105,14 @@ def main(argv: list[str] | None = None) -> int:
     ci_parser.add_argument("--force", action="store_true", help="Replace CI files that already exist")
     serve_parser = commands.add_parser("serve", help="Start the desktop app's local server (127.0.0.1 only)")
     serve_parser.add_argument("--port", type=int, default=8765)
-    serve_parser.add_argument("--home", default=str(Path.home() / ".specstrike"),
+    serve_parser.add_argument("--home", default=str(app_home()),
                               help="App settings and the project list (default: ~/.specstrike)")
-    serve_parser.add_argument("--projects", default=str(Path.home() / "SpecStrike"),
+    serve_parser.add_argument("--projects", default=str(default_projects()),
                               help="Where new projects go (default: ~/SpecStrike)")
     serve_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
     app_parser = commands.add_parser("app", help="Open the SpecStrike desktop app")
-    app_parser.add_argument("--home", default=str(Path.home() / ".specstrike"))
-    app_parser.add_argument("--projects", default=str(Path.home() / "SpecStrike"))
+    app_parser.add_argument("--home", default=str(app_home()))
+    app_parser.add_argument("--projects", default=str(default_projects()))
     app_parser.add_argument("--template", default=str(REPO_ROOT / "template"))
     report_parser = commands.add_parser("report", help="Write coverage, last run, spec drift and agent notes as Markdown")
     report_parser.add_argument("--out", default="atg-report.md", help="Markdown file (default: atg-report.md)")

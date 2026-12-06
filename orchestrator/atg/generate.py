@@ -15,6 +15,7 @@ from atg.build import Build
 from atg.agent_report import ReportError, parse_report
 from atg.repository import DependencyRecord, EndpointRecord, ScenarioRecord, SqliteRepository
 from atg.progress import NO_PROGRESS, Cancelled, Progress
+from atg import toolchain
 
 MAX_BUILD_OUTPUT = 8000
 
@@ -240,7 +241,8 @@ def _is_template_only(path: Path) -> bool:
 
 
 def git(project: Path, *args: str) -> str:
-    completed = subprocess.run(["git", *args], cwd=project, capture_output=True, text=True)
+    completed = subprocess.run([toolchain.command("git"), *args], cwd=project, capture_output=True, text=True,
+                               env=toolchain.environment())
     if completed.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {completed.stderr.strip()}")
     return completed.stdout

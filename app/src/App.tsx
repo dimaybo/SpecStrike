@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, currentRoute, Project, ProjectSummary, windowApi } from "./api";
 import { Notice } from "./components";
 import { NEW_STEPS, NewProject } from "./NewProject";
+import { SetupCard, VersionBadge } from "./Setup";
 import { AcceptStep, CiStep, Dashboard, GenerateStep, PlanStep, PROJECT_STEPS, RunStep } from "./ProjectSteps";
 
 type Screen = { kind: "home" } | { kind: "new"; step: number } | { kind: "project"; id: string; step: number };
@@ -37,7 +38,8 @@ export function App() {
     <div className="app">
       <header className="topbar">
         <button className="brand" onClick={() => setScreen({ kind: "home" })}>SpecStrike</button>
-        <span className="muted">API tests from your OpenAPI spec</span>
+        <span className="muted grow">API tests from your OpenAPI spec</span>
+        <VersionBadge />
       </header>
       {problem ? <main className="content"><Notice kind="error">{problem}</Notice></main>
         : screen.kind === "home" ? <Home open={(id, step = 5) => setScreen({ kind: "project", id, step })}
@@ -126,6 +128,7 @@ function Home({ open, create }: { open: (id: string, step?: number) => void; cre
         <button onClick={create}>New project</button>
       </div>
       {error && <Notice kind="error">{error}</Notice>}
+      <SetupCard />
       {projects?.length === 0 && (
         <div className="card empty">
           <h3>Cover an API with tests in a few steps</h3>

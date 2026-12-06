@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, OperationView, Permission, PlanView, ProjectSummary, Work } from "./api";
 import { Field, money, Notice, OperationLog, useOperation } from "./components";
 import { TestBrowser } from "./TestBrowser";
+import { ToolsWarning } from "./Setup";
 
 export const PROJECT_STEPS = ["Plan", "Generate", "Accept", "Run", "CI", "Dashboard"];
 
@@ -178,6 +179,7 @@ export function GenerateStep({ projectId, summary, refresh, next }: StepProps) {
   return (
     <div className="step">
       <h2>Generate the tests</h2>
+      <ToolsWarning />
       <p className="muted">
         One AI session per group writes Java tests (TestNG + RestAssured), compiles them, and commits each group on a
         new branch. Cancelling keeps the groups that finished.
@@ -298,6 +300,7 @@ export function RunStep({ projectId, summary, refresh, next }: StepProps) {
   return (
     <div className="step">
       <h2>Run the tests</h2>
+      <ToolsWarning />
       <p className="muted">
         Runs the whole suite with Maven, reruns failures to tell flaky from consistent, and has the AI diagnose each
         consistent failure: a bug in the API, in the spec, or in the test. Test bugs can be fixed on a fix/ branch.

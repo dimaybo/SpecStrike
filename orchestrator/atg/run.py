@@ -14,6 +14,7 @@ from atg.fix import FixCase, FixReport, fix
 from atg.results import ConfigFailure, DiagnosisError, RunResults, TestRun, parse_diagnosis
 from atg.repository import ScenarioRecord, SqliteRepository
 from atg.progress import NO_PROGRESS, Progress
+from atg import toolchain
 
 RERUNS = 3
 MAX_MESSAGE = 2500
@@ -373,5 +374,6 @@ def _trim(text: str) -> str:
 
 
 def _git_commit(project: Path) -> str | None:
-    completed = subprocess.run(["git", "rev-parse", "HEAD"], cwd=project, capture_output=True, text=True)
+    completed = subprocess.run([toolchain.command("git"), "rev-parse", "HEAD"], cwd=project, capture_output=True,
+                               text=True, env=toolchain.environment())
     return completed.stdout.strip() if completed.returncode == 0 else None

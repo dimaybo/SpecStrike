@@ -22,7 +22,9 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from atg import toolchain, updates
 from atg.adapters import PROVIDERS, make_adapters
+from atg.paths import FROZEN
 from atg.browser import test_detail, test_list
 from atg.ci import ci
 from atg.generate import generate, git
@@ -40,12 +42,15 @@ from atg.sync import sync
 
 DB = "atg.db"
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
-DEFAULT_SETTINGS = {"provider": "sdk"}
+DEFAULT_SETTINGS = {"provider": "anthropic" if FROZEN else "sdk"}
+"""The packaged app defaults to an API key: the Claude Code login (`sdk`) is for developers."""
 WEB = Path(__file__).parent / "web"
 """The built wizard UI (`app/` builds into it)."""
 KEYRING_SERVICE = "SpecStrike"
 SECRET_NAMES = ("anthropic",)
 WORK_PREFIXES = ("gen/", "fix/", "ci/")
+TOOLS_ID = "_tools"
+"""Pseudo project ID of the app-wide Java/Maven/Git download."""
 """Branches the tool writes; a person accepts them into the project's own branch."""
 
 
@@ -203,6 +208,37 @@ class Workspace:
             operation.progress.event("finished", status=operation.status, error=operation.error)
             with self.lock:
                 self.running.pop(operation.project_id, None)
+
+    # --- Java, Maven and Git -------------------------------------------------------------------
+
+    def tools_status(self) -> dict:
+        tools = toolchain.status()
+        installing = self.running.get(TOOLS_ID)
+        return {"tools": {name: plain(tool) for name, tool in tools.items()},
+                "ready": all(t.source != "missing" for t in tools.values()), "installing": installing}
+
+    def install_tools(self, install=None) -> Operation:
+        install = install or toolchain.install
+        with self.lock:
+            if TOOLS_ID in self.running:
+                return self.operations[self.running[TOOLS_ID]]
+            operation = Operation(uuid.uuid4().hex[:12], TOOLS_ID, "tools", {})
+            self.operations[operation.id] = operation
+            self.running[TOOLS_ID] = operation.id
+
+        def work():
+            try:
+                operation.result = {n: plain(t) for n, t in install(operation.progress.event).items()}
+                operation.status = "done"
+            except Exception as error:
+                operation.status, operation.error = "failed", f"{type(error).__name__}: {error}"
+            finally:
+                operation.finished_at = time.time()
+                operation.progress.event("finished", status=operation.status, error=operation.error)
+                with self.lock:
+                    self.running.pop(TOOLS_ID, None)
+        threading.Thread(target=work, daemon=True, name="atg-tools").start()
+        return operation
 
     def operation(self, op_id: str) -> Operation:
         if op_id not in self.operations:
@@ -466,6 +502,18 @@ def create_app(workspace: Workspace, token: str | None = None) -> FastAPI:
     def health():
         return {"ok": True}
 
+    @app.get("/api/about")
+    def about():
+        return {"version": updates.__version__, "update": updates.check()}
+
+    @app.get("/api/toolchain")
+    def tools():
+        return workspace.tools_status()
+
+    @app.post("/api/toolchain/install", status_code=202)
+    def install_tools():
+        return workspace.install_tools().view()
+
     @app.get("/api/settings")
     def get_settings():
         return workspace.settings()
@@ -591,19 +639,20 @@ class WindowApi:
     """What the page can ask the desktop window for (`window.pywebview.api`): native file pickers."""
 
     def __init__(self):
-        self.window = None
+        self._window = None
+        """Private: pywebview exposes every public attribute to the page and would walk the whole WinForms window."""
 
     def pick_file(self) -> str | None:
         import webview
 
-        chosen = self.window.create_file_dialog(webview.FileDialog.OPEN, file_types=(
+        chosen = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=(
             "OpenAPI / Swagger (*.json;*.yaml;*.yml)", "All files (*.*)"))
         return chosen[0] if chosen else None
 
     def pick_folder(self) -> str | None:
         import webview
 
-        chosen = self.window.create_file_dialog(webview.FileDialog.FOLDER)
+        chosen = self._window.create_file_dialog(webview.FileDialog.FOLDER)
         return chosen[0] if chosen else None
 
 
@@ -625,8 +674,9 @@ def app_window(home: Path, projects_root: Path, template: Path, port: int = 0) -
     threading.Thread(target=server.run, daemon=True, name="atg-server").start()
     while not server.started:
         time.sleep(0.05)
+    print(f"SpecStrike {updates.__version__} serving the window on http://127.0.0.1:{port}/", flush=True)
     api = WindowApi()
-    api.window = webview.create_window("SpecStrike", f"http://127.0.0.1:{port}/#token={app.state.token}",
+    api._window = webview.create_window("SpecStrike", f"http://127.0.0.1:{port}/#token={app.state.token}",
                                        js_api=api, width=1280, height=860, min_size=(960, 640))
     webview.start()
     server.should_exit = True

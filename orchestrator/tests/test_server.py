@@ -290,3 +290,39 @@ def test_the_test_browser_endpoints_answer_for_a_project_without_runs(client, pr
 
     assert listing == {"run": None, "tests": []}
     assert client.get(f"/api/projects/{project['id']}/tests/detail?scenario=SCN-1").status_code == 404
+
+
+# --- app-wide: version, updates, Java/Maven/Git ------------------------------------------------------
+
+def test_about_reports_the_version_and_no_update_check_without_a_repo(client, monkeypatch):
+    from atg import __version__, updates
+    monkeypatch.setattr(updates, "RELEASES_REPO", None)
+    monkeypatch.delenv("SPECSTRIKE_RELEASES_REPO", raising=False)
+
+    about = client.get("/api/about").json()
+
+    assert about["version"] == __version__ and about["update"]["latest"] is None and not about["update"]["newer"]
+
+
+def test_tools_install_runs_once_in_the_background_and_reports(client, workspace, monkeypatch):
+    from atg import toolchain
+    release = threading.Event()
+
+    def fake_install(report):
+        report("tool_started", tool="git")
+        release.wait(5)
+        report("tool_finished", tool="git", path="C:/t/git.exe", version="")
+        return {"git": toolchain.Tool("git", "C:/t/git.exe", "app")}
+
+    monkeypatch.setattr(toolchain, "install", fake_install)
+    first = client.post("/api/toolchain/install").json()
+    second = client.post("/api/toolchain/install").json()
+    assert second["id"] == first["id"]  # one download at a time
+    assert client.get("/api/toolchain").json()["installing"] == first["id"]
+
+    release.set()
+    done = wait(client, first["id"])
+
+    assert done["status"] == "done" and done["result"]["git"]["source"] == "app"
+    assert [e["kind"] for e in done["events"]] == ["tool_started", "tool_finished", "finished"]
+    assert client.get("/api/toolchain").json()["installing"] is None

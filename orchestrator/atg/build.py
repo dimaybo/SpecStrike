@@ -1,7 +1,6 @@
 """Maven adapters: compile the generated project, and run its tests."""
 from __future__ import annotations
 
-import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -9,6 +8,7 @@ from pathlib import Path
 from typing import Protocol
 
 from atg.results import RunResults, parse_exchanges, parse_results
+from atg import toolchain
 
 SUITE = Path("src/test/resources/testng/suite.xml")
 RESULTS = Path("target/surefire-reports/testng-results.xml")
@@ -33,13 +33,13 @@ class TestRunError(RuntimeError):
 
 
 def _mvn() -> str:
-    return shutil.which("mvn") or shutil.which("mvn.cmd") or "mvn"
+    return toolchain.command("maven")
 
 
 class MavenBuild:
     def compile(self, project: Path) -> BuildResult:
         completed = subprocess.run([_mvn(), "-q", "-B", "test-compile"], cwd=project,
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, env=toolchain.environment())
         return BuildResult(ok=completed.returncode == 0, output=completed.stdout + completed.stderr)
 
 
@@ -66,7 +66,7 @@ class MavenRunner:
         if self.env:
             args = [f"-Denv={self.env}", *args]
         completed = subprocess.run([_mvn(), "-q", "-B", "test", "-Dmaven.test.failure.ignore=true", *args],
-                                   cwd=project, capture_output=True, text=True)
+                                   cwd=project, capture_output=True, text=True, env=toolchain.environment())
         if not results.exists():
             output = (completed.stdout + completed.stderr)[-MAX_OUTPUT:]
             raise TestRunError(f"Maven produced no test results (exit {completed.returncode}):\n{output}")

@@ -12,3 +12,6 @@ benchmark/*.log
 
 app/node_modules/
 orchestrator/atg/web/
+
+packaging/build/
+packaging/dist/

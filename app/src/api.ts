@@ -99,6 +99,12 @@ export interface TestDetail extends TestRow {
   revealed: boolean; exchanges: Exchange[]; setup: Exchange[]; recorded: boolean;
   source: { path: string; code: string } | null; bug_report: string;
 }
+export interface Tool { name: string; path: string | null; source: "system" | "app" | "missing"; version: string; problem: string }
+export interface Toolchain { tools: Record<string, Tool>; ready: boolean; installing: string | null }
+export interface About {
+  version: string;
+  update: { current: string; latest: string | null; url: string | null; newer: boolean; repo: string | null };
+}
 export interface Settings { provider: "sdk" | "anthropic" }
 
 export interface RolesDocument {
@@ -110,6 +116,9 @@ export interface RolesDocument {
 // --- calls ---------------------------------------------------------------------------------
 
 export const api = {
+  about: () => call<About>("GET", "/about"),
+  toolchain: () => call<Toolchain>("GET", "/toolchain"),
+  installTools: () => call<OperationView>("POST", "/toolchain/install"),
   settings: () => call<Settings>("GET", "/settings"),
   saveSettings: (changes: Partial<Settings>) => call<Settings>("PUT", "/settings", changes),
   secrets: () => call<Record<string, boolean>>("GET", "/secrets"),

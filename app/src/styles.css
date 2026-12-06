@@ -187,3 +187,8 @@ button.small, .small { font-size: 12.5px; padding: 4px 10px; }
 .headers td:first-child { color: var(--muted); white-space: nowrap; width: 1%; }
 pre.code { background: #161b26; color: #dbe2ee; padding: 10px 12px; border-radius: 6px; overflow-x: auto; font-size: 12px;
   max-height: 360px; margin: 6px 0; white-space: pre-wrap; word-break: break-word; }
+
+/* --- setup and version --- */
+.setup { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; border-color: var(--warn-line); }
+.version { color: #9aa4b5; font-size: 12.5px; display: inline-flex; gap: 10px; align-items: center; }
+.update { color: #ffb38a; }

@@ -12,8 +12,9 @@ from atg.generate import core_files
 from atg.init import HttpProber
 from atg.progress import NO_PROGRESS, Progress
 from atg.run import Fixing
+from atg.paths import resource_root
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = resource_root()
 PROVIDERS = ("sdk", "anthropic")
 PLAN_SETTINGS = AgentSettings(effort="low", max_turns=3, max_budget_usd=0.5, tools=())
 DIAGNOSE_SETTINGS = AgentSettings(effort="low", max_turns=30, max_budget_usd=1.0, tools=READ_ONLY_TOOLS)

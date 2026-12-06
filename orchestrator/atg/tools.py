@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from atg.agent import check_tool_use
+from atg import toolchain
 
 MAX_READ_LINES = 2000
 MAX_LINE_CHARS = 2000
@@ -170,7 +171,8 @@ class ToolBox:
         command = command.strip().removeprefix(f'cd "{self.project}" && ').removeprefix(f"cd {self.project} && ")
         try:
             done = subprocess.run(command, shell=True, cwd=self.project, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", timeout=COMMAND_TIMEOUT_SECONDS)
+                                  encoding="utf-8", errors="replace", timeout=COMMAND_TIMEOUT_SECONDS,
+                                  env=toolchain.environment())
         except subprocess.TimeoutExpired:
             raise ToolError(f"The command ran longer than {COMMAND_TIMEOUT_SECONDS // 60} minutes and was stopped.")
         output = (done.stdout or "") + (done.stderr or "")
