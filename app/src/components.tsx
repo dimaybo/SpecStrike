@@ -1,9 +1,48 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { api, follow, OperationView, ProgressEvent } from "./api";
+import { api, follow, OperationView, ProgressEvent, windowApi } from "./api";
 
 export function Notice({ kind = "info", children }: { kind?: "info" | "warn" | "error" | "ok"; children: ReactNode }) {
-  return <div className={`notice notice-${kind}`}>{children}</div>;
+  const body = useRef<HTMLDivElement>(null);
+  if (kind !== "error") return <div className={`notice notice-${kind}`}>{children}</div>;
+  return (
+    <div className={`notice notice-${kind} notice-copyable`}>
+      <div ref={body}>{children}</div>
+      <CopyButton label="Copy" text={() => body.current?.innerText ?? ""} />
+    </div>
+  );
 }
+
+export async function copy(text: string): Promise<boolean> {
+  try {
+    const native = windowApi();
+    if (native && (await native.copy(text))) return true;
+  } catch {
+    // fall through to the browser clipboard
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = text;
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
+}
+
+export function CopyButton({ text, label }: { text: string | (() => string); label: string }) {
+  const [state, setState] = useState<"" | "copied" | "failed">("");
+  return (
+    <button className="secondary small" onClick={async () => {
+      setState((await copy(typeof text === "function" ? text() : text)) ? "copied" : "failed");
+      setTimeout(() => setState(""), 1500);
+    }}>{state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : label}</button>
+  );
+}
+
 
 export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (

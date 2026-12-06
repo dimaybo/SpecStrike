@@ -14,7 +14,7 @@ from pathlib import Path
 
 from atg.agent import Agent
 from atg.build import Build
-from atg.generate import MAX_BUILD_OUTPUT, file_hashes, git
+from atg.generate import MAX_BUILD_OUTPUT, file_hashes, git, work_branch
 from atg.results import RunResults
 from atg.progress import NO_PROGRESS, Cancelled, Progress
 
@@ -71,7 +71,7 @@ def fix(project: Path, cases: list[FixCase], baseline: RunResults, runner, agent
     by_tag: dict[str, list[FixCase]] = {}
     for case in cases:
         by_tag.setdefault(case.tag, []).append(case)
-    report.branch = f"fix/{datetime.now():%Y%m%d-%H%M%S}-{'-'.join(sorted(by_tag))}"
+    report.branch = work_branch("fix", sorted(by_tag))
     git(project, "checkout", "-b", report.branch)
 
     for tag, tag_cases in sorted(by_tag.items()):

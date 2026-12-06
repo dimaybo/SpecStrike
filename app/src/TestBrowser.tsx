@@ -1,35 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, Exchange, TestDetail, TestList, TestRow } from "./api";
-import { Notice } from "./components";
+import { CopyButton, Notice } from "./components";
 
 const FAILING = new Set(["api-bug", "spec-mismatch", "test-bug", "environment", "blocked", "fail", "undiagnosed"]);
 const OUTCOME_ORDER = ["api-bug", "spec-mismatch", "test-bug", "flaky", "environment", "blocked", "fail", "undiagnosed",
                        "pass", "not-run"];
-
-async function copy(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const area = document.createElement("textarea");
-    area.value = text;
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
-  }
-}
-
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [state, setState] = useState<"" | "copied" | "failed">("");
-  return (
-    <button className="secondary small" onClick={async () => {
-      setState((await copy(text)) ? "copied" : "failed");
-      setTimeout(() => setState(""), 1500);
-    }}>{state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : label}</button>
-  );
-}
 
 export function TestBrowser({ projectId }: { projectId: string }) {
   const [list, setList] = useState<TestList | null>(null);

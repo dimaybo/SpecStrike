@@ -165,7 +165,7 @@ export function follow(opId: string, since: number, onEvent: (event: ProgressEve
 
 // --- the desktop window ------------------------------------------------------------------------
 
-interface WindowApi { pick_file(): Promise<string | null>; pick_folder(): Promise<string | null> }
+interface WindowApi { pick_file(): Promise<string | null>; pick_folder(): Promise<string | null>; copy(text: string): Promise<boolean> }
 
 /** Native file pickers when running in the app window; absent in a plain browser. */
 export function windowApi(): WindowApi | null {

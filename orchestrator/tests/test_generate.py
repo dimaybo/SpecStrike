@@ -288,3 +288,19 @@ def test_a_cancel_keeps_finished_tags_and_discards_the_one_in_progress(repo, tmp
     assert {s.status for s in repo.scenarios("POST /invoices")} == {"planned"}
     kinds = [(e.kind, e.data.get("tag")) for e in progress.events()]
     assert ("tag_finished", "customers") in kinds and ("tag_discarded", "billing") in kinds
+
+
+def test_work_branches_are_valid_git_names_whatever_the_tags(tmp_path):
+    import subprocess
+    from datetime import datetime
+
+    from atg.generate import work_branch
+
+    now = datetime(2026, 12, 6, 13, 49, 22)
+    tags = ["2FA", "Auth", "Custom Response", "HTTP", "IP", "Icon", "Image", "Posts", "Products"]
+    assert work_branch("gen", tags, now) == "gen/20261206-134922-2FA-Auth-and-7-more"
+    assert work_branch("fix", ["Custom Response"], now) == "fix/20261206-134922-Custom-Response"
+    assert work_branch("gen", ["..", "~^:?*[ \\\\"], now) == "gen/20261206-134922"
+    assert work_branch("gen", ["user.lock", "Ünïcode tag"], now) == "gen/20261206-134922-user-lock-n-code-tag"
+    for name in [work_branch("gen", tags, now), work_branch("gen", ["user.lock", "a b", "c/d"], now)]:
+        assert subprocess.run(["git", "check-ref-format", "--branch", name], capture_output=True).returncode == 0, name

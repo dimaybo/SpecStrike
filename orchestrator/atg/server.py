@@ -11,6 +11,7 @@ import dataclasses
 import hashlib
 import json
 import secrets
+import sys
 import threading
 import time
 import uuid
@@ -24,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 
 from atg import toolchain, updates
 from atg.adapters import PROVIDERS, make_adapters
+from atg.console import hide_child_consoles
 from atg.paths import FROZEN
 from atg.browser import test_detail, test_list
 from atg.ci import ci
@@ -635,6 +637,38 @@ def serve(home: Path, projects_root: Path, template: Path, port: int) -> None:
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 
+def copy_to_clipboard(text: str) -> bool:
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalLock.restype = wintypes.LPVOID
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    user32.SetClipboardData.restype = wintypes.HANDLE
+    data = text.encode("utf-16-le") + b"\x00\x00"
+    for _ in range(10):  # another program may hold the clipboard for a moment
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        return False
+    try:
+        user32.EmptyClipboard()
+        handle = kernel32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
+        pointer = kernel32.GlobalLock(handle)
+        ctypes.memmove(pointer, data, len(data))
+        kernel32.GlobalUnlock(handle)
+        return bool(user32.SetClipboardData(13, handle))  # CF_UNICODETEXT; the clipboard owns it now
+    finally:
+        user32.CloseClipboard()
+
+
 SPEC_FILE_TYPES = ("OpenAPI or Swagger (*.json;*.yaml;*.yml)", "All files (*.*)")
 """pywebview accepts only letters, digits and spaces before the parentheses."""
 
@@ -652,6 +686,10 @@ class WindowApi:
         chosen = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=SPEC_FILE_TYPES)
         return chosen[0] if chosen else None
 
+    def copy(self, text: str) -> bool:
+        """The Windows clipboard directly: WebView2 refuses the browser clipboard without a fresh user gesture."""
+        return copy_to_clipboard(text)
+
     def pick_folder(self) -> str | None:
         import webview
 
@@ -666,6 +704,7 @@ def app_window(home: Path, projects_root: Path, template: Path, port: int = 0) -
     import uvicorn
     import webview
 
+    hide_child_consoles()
     if not (WEB / "index.html").exists():
         raise SystemExit(f"the UI is not built: run `npm run build` in app/ (it writes {WEB})")
     if not port:
@@ -680,6 +719,7 @@ def app_window(home: Path, projects_root: Path, template: Path, port: int = 0) -
     print(f"SpecStrike {updates.__version__} serving the window on http://127.0.0.1:{port}/", flush=True)
     api = WindowApi()
     api._window = webview.create_window("SpecStrike", f"http://127.0.0.1:{port}/#token={app.state.token}",
-                                       js_api=api, width=1280, height=860, min_size=(960, 640))
+                                       js_api=api, width=1280, height=860, min_size=(960, 640),
+                                       text_select=True)  # people copy errors, paths and test output
     webview.start()
     server.should_exit = True

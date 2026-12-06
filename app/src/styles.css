@@ -192,3 +192,7 @@ pre.code { background: #161b26; color: #dbe2ee; padding: 10px 12px; border-radiu
 .setup { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; border-color: var(--warn-line); }
 .version { color: #9aa4b5; font-size: 12.5px; display: inline-flex; gap: 10px; align-items: center; }
 .update { color: #ffb38a; }
+
+.notice-copyable { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+.notice-copyable > div { white-space: pre-wrap; word-break: break-word; user-select: text; }
+.notice-copyable > button { flex: none; }

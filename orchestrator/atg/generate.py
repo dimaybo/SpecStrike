@@ -56,7 +56,7 @@ def generate(repo: SqliteRepository, project: Path, template: Path, system_promp
     create_project(project, template)
     dependencies = repo.dependencies()
     tags = order_tags(list(pending), endpoints, dependencies)
-    branch = f"gen/{datetime.now():%Y%m%d-%H%M%S}-{'-'.join(tags)}"
+    branch = work_branch("gen", tags)
     git(project, "checkout", "-b", branch)
 
     report = GenerateReport(branch=branch)
@@ -238,6 +238,17 @@ def _template_only(directory: str, names: list[str]) -> set[str]:
 def _is_template_only(path: Path) -> bool:
     posix = path.as_posix()
     return path.name == "target" or any(posix.endswith("/" + entry) for entry in TEMPLATE_ONLY[1:])
+
+
+def work_branch(prefix: str, tags: list[str], now: datetime | None = None) -> str:
+    """`gen/20261206-134922-pet-store`: a valid Git branch name whatever the tags are called; past
+    three tags only the first two are named (`...-pet-store-and-16-more`)."""
+    slugs = [s for s in (re.sub(r"[^A-Za-z0-9_]+", "-", tag).strip("-") for tag in tags) if s]
+    if len(slugs) > 3:
+        slugs = slugs[:2] + [f"and-{len(slugs) - 2}-more"]
+    name = "-".join(slugs)[:60].rstrip("-")
+    stamp = f"{now or datetime.now():%Y%m%d-%H%M%S}"
+    return f"{prefix}/{stamp}-{name}" if name else f"{prefix}/{stamp}"
 
 
 def git(project: Path, *args: str) -> str:
